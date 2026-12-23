@@ -41,6 +41,7 @@ const fs = __importStar(require("node:fs"));
 const os = __importStar(require("node:os"));
 const path = __importStar(require("node:path"));
 const node_test_1 = __importDefault(require("node:test"));
+const projectManagerImport_1 = require("../projectManagerImport");
 const projectScriptState_1 = require("../projectScriptState");
 const store_1 = require("../store");
 const treeFilter_1 = require("../treeFilter");
@@ -924,6 +925,22 @@ async function clonePaths(projectPaths, newBase, oldBase) {
     await strict_1.default.rejects(() => store.addProject({ name: " ", projectPath: absoluteProjectPath("projects", "blank") }), /name is required/);
     strict_1.default.equal((await store.addGroup("  Tools ")).name, "Tools");
     await store.importData(store.exportData());
+});
+(0, node_test_1.default)("a Project Manager import saves each project once and can be exported", async () => {
+    const shared = absoluteProjectPath("projects", "shared");
+    const plain = absoluteProjectPath("projects", "plain");
+    const data = (0, projectManagerImport_1.convertProjectManagerData)([
+        { name: "Shared", rootPath: shared, tags: ["Work", "Web"], enabled: true },
+        { name: "Shared again", rootPath: shared + path.sep, tags: ["Web"], enabled: true },
+        { name: "Plain", rootPath: plain, tags: [] }
+    ]);
+    strict_1.default.deepEqual(data.children.map((node) => node.name), ["Plain", "Work"]);
+    strict_1.default.deepEqual(collectProjectPaths(data.children), [plain, shared]);
+    const store = createStoreWithChildren([]);
+    await store.initialize();
+    await store.importData(data);
+    await store.importData(store.exportData());
+    strict_1.default.throws(() => (0, projectManagerImport_1.convertProjectManagerData)([{ name: "No path" }]), /entry 1 has no name or path/);
 });
 (0, node_test_1.default)("an exported configuration can always be imported again", async () => {
     const store = createStoreWithChildren([

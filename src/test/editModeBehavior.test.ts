@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import test from "node:test";
 import { NodeData, ProjectNodeData, RootData } from "../model";
+import { convertProjectManagerData } from "../projectManagerImport";
 import { addProjectScriptsToProject, updateProjectScriptInProject } from "../projectScriptState";
 import { getRebaseCandidates, ProjectStore } from "../store";
 import { filterTreeNodes, normalizeTreeFilterText } from "../treeFilter";
@@ -1185,6 +1186,26 @@ test("blank names are refused and other names are trimmed", async () => {
 
   assert.equal((await store.addGroup("  Tools ")).name, "Tools");
   await store.importData(store.exportData());
+});
+
+test("a Project Manager import saves each project once and can be exported", async () => {
+  const shared = absoluteProjectPath("projects", "shared");
+  const plain = absoluteProjectPath("projects", "plain");
+  const data = convertProjectManagerData([
+    { name: "Shared", rootPath: shared, tags: ["Work", "Web"], enabled: true },
+    { name: "Shared again", rootPath: shared + path.sep, tags: ["Web"], enabled: true },
+    { name: "Plain", rootPath: plain, tags: [] }
+  ]);
+
+  assert.deepEqual(data.children.map((node) => node.name), ["Plain", "Work"]);
+  assert.deepEqual(collectProjectPaths(data.children), [plain, shared]);
+
+  const store = createStoreWithChildren([]);
+  await store.initialize();
+  await store.importData(data);
+  await store.importData(store.exportData());
+
+  assert.throws(() => convertProjectManagerData([{ name: "No path" }]), /entry 1 has no name or path/);
 });
 
 test("an exported configuration can always be imported again", async () => {

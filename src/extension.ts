@@ -9,8 +9,7 @@ import {
   NodeData,
   NodePersonalization,
   ProjectNodeData,
-  ProjectScriptData,
-  RootData
+  ProjectScriptData
 } from "./model";
 import {
   formatPersonalizationIcon,
@@ -18,6 +17,7 @@ import {
 } from "./personalization";
 import { showPersonalizationEditor } from "./personalizationEditor";
 import { isColorValue } from "./projectColor";
+import { convertProjectManagerData } from "./projectManagerImport";
 import { PackageScriptOption, readPackageScripts, resolveProjectScriptCommand } from "./projectScripts";
 import {
   findProjectByPath,
@@ -1094,13 +1094,6 @@ async function importConfiguration(
   }
 }
 
-type ProjectManagerEntry = {
-  name: string;
-  rootPath: string;
-  tags: string[];
-  enabled: boolean;
-};
-
 async function importFromProjectManager(
   store: ProjectStore,
   provider: ShelfyProvider
@@ -1145,10 +1138,7 @@ async function importFromProjectManager(
       throw new Error("The selected file does not contain a valid Project Manager configuration.");
     }
 
-    const entries = parsed as ProjectManagerEntry[];
-    const rootData = convertProjectManagerData(entries);
-
-    await store.write(rootData);
+    await store.importData(convertProjectManagerData(parsed));
     provider.refresh();
     await vscode.window.showInformationMessage(
       `Project Manager configuration imported from "${target[0].fsPath}".`
@@ -1156,45 +1146,6 @@ async function importFromProjectManager(
   } catch (error) {
     await vscode.window.showErrorMessage(asMessage(error));
   }
-}
-
-function convertProjectManagerData(entries: ProjectManagerEntry[]): RootData {
-  const tagMap = new Map<string, ProjectNodeData[]>();
-
-  for (const entry of entries) {
-    const project: ProjectNodeData = {
-      kind: "project",
-      id: crypto.randomUUID(),
-      name: entry.name,
-      projectPath: normalizeProjectPath(entry.rootPath),
-      scripts: []
-    };
-
-    if (!entry.tags || entry.tags.length === 0) {
-      tagMap.set("", [...(tagMap.get("") ?? []), project]);
-    } else {
-      for (const tag of entry.tags) {
-        tagMap.set(tag, [...(tagMap.get(tag) ?? []), { ...project, id: crypto.randomUUID() }]);
-      }
-    }
-  }
-
-  const children: NodeData[] = [];
-
-  for (const [tag, projects] of tagMap) {
-    if (tag === "") {
-      children.push(...projects);
-    } else {
-      children.push({
-        kind: "group",
-        id: crypto.randomUUID(),
-        name: tag,
-        children: projects
-      });
-    }
-  }
-
-  return { version: 2, children };
 }
 
 async function addProjectScript(
