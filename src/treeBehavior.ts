@@ -28,10 +28,23 @@ export function isShelfyTreeEditable(editMode: boolean, hasFilter: boolean): boo
   return editMode && !hasFilter;
 }
 
-export function getShelfyTreeMimeTypes(editMode: boolean): readonly string[] {
+/**
+ * Manual ordering is only meaningful when the tree renders its stored order.
+ * While a sort is active the displayed order is a view over the data, so drop
+ * indices would not match what the user sees.
+ */
+export function canReorderShelfyTree(
+  editMode: boolean,
+  hasFilter: boolean,
+  sortMode: "none" | "asc" | "desc"
+): boolean {
+  return isShelfyTreeEditable(editMode, hasFilter) && sortMode === "none";
+}
+
+export function getShelfyTreeMimeTypes(reorderEnabled: boolean): readonly string[] {
   // VS Code snapshots tree drag/drop MIME types when the controller is
-  // registered, so edit-mode toggles recreate the tree view.
-  return editMode ? [SHELFY_TREE_MIME] : [];
+  // registered, so reorderability toggles recreate the tree view.
+  return reorderEnabled ? [SHELFY_TREE_MIME] : [];
 }
 
 export function getProjectRowCommandDefinition(
@@ -45,6 +58,117 @@ export function getProjectRowCommandDefinition(
     command: "shelfy.openProjectFromRow",
     title: "Open Project"
   };
+}
+
+/**
+ * Where to put a node, named by another node rather than by index: another window
+ * may have changed the list since it was displayed.
+ */
+export type NodePlacement =
+  | { position: "before" | "after" | "beside"; anchorId: string }
+  | { position: "inside"; groupId: string | undefined };
+
+export type DropZone = {
+  /** Index of the displayed row this zone is rendered above. */
+  rowIndex: number;
+  label: string;
+  placement: NodePlacement;
+};
+
+/**
+ * Insertion points that need their own row. Dropping onto a project means "beside
+ * it" and onto a folder "inside it, at the end", which leaves the slots next to a
+ * folder, and the end of the top level, otherwise unreachable.
+ */
+export function getDropZones(nodes: readonly NodeData[], isTopLevel: boolean): DropZone[] {
+  const zones: DropZone[] = [];
+
+  nodes.forEach((node, index) => {
+    const previous = nodes[index - 1];
+    if (node.kind === "group") {
+      zones.push({
+        rowIndex: index,
+        label: `Before "${node.name}"`,
+        placement: { position: "before", anchorId: node.id }
+      });
+    } else if (previous?.kind === "group") {
+      zones.push({
+        rowIndex: index,
+        label: `After "${previous.name}"`,
+        placement: { position: "after", anchorId: previous.id }
+      });
+    }
+  });
+
+  if (isTopLevel && nodes.length > 0) {
+    zones.push({
+      rowIndex: nodes.length,
+      label: "End of list",
+      placement: { position: "inside", groupId: undefined }
+    });
+  }
+
+  return zones;
+}
+
+/**
+ * Resolves a placement to an index in the target container as it is once the
+ * source has been taken out. Returns undefined when nothing would change.
+ *
+ * "beside" follows the drag direction: moving down a list lands after the anchor,
+ * since landing before the next row would leave the source where it already is.
+ */
+export function resolvePlacement(
+  nodes: NodeData[],
+  sourceId: string,
+  placement: NodePlacement
+): { parentGroupId: string | undefined; targetIndex: number } | undefined {
+  const source = findNodeInfo(nodes, sourceId);
+  if (!source) {
+    throw new Error("Dragged item not found.");
+  }
+
+  let parentGroupId: string | undefined;
+  let index: number;
+
+  if (placement.position === "inside") {
+    if (placement.groupId === sourceId) {
+      return undefined;
+    }
+
+    parentGroupId = placement.groupId;
+    if (parentGroupId === undefined) {
+      index = nodes.length;
+    } else {
+      const target = findNodeInfo(nodes, parentGroupId)?.node;
+      if (target?.kind !== "group") {
+        throw new Error("Drop target group not found.");
+      }
+      index = target.children.length;
+    }
+  } else {
+    if (placement.anchorId === sourceId) {
+      return undefined;
+    }
+
+    const anchor = findNodeInfo(nodes, placement.anchorId);
+    if (!anchor) {
+      throw new Error("Drop target not found.");
+    }
+
+    parentGroupId = anchor.parentGroupId;
+    const movingDown = source.parentGroupId === parentGroupId && source.index < anchor.index;
+    const after =
+      placement.position === "after" || (placement.position === "beside" && movingDown);
+    index = after ? anchor.index + 1 : anchor.index;
+  }
+
+  if (source.parentGroupId !== parentGroupId) {
+    return { parentGroupId, targetIndex: index };
+  }
+
+  const targetIndex = source.index < index ? index - 1 : index;
+  return targetIndex === source.index ? undefined : { parentGroupId, targetIndex };
 }
 
 export function getMoveDestinations(

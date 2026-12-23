@@ -18,6 +18,7 @@ import {
 import { isColorValue } from "./projectColor";
 import { addProjectScriptsToProject, updateProjectScriptInProject } from "./projectScriptState";
 import { StorageMode, getStorageMode } from "./config";
+import { NodePlacement, resolvePlacement } from "./treeBehavior";
 
 const STORAGE_KEY = "shelfy.data.v2";
 const LEGACY_STORAGE_KEY = "globalProjects.data.v2";
@@ -273,6 +274,10 @@ export class ProjectStore {
     });
   }
 
+  getNode(nodeId: string): NodeData | undefined {
+    return findNodeById(this.read().children, nodeId);
+  }
+
   getParentGroupId(nodeId: string): string | undefined {
     const result = findParentGroupIdForNode(this.read().children, nodeId);
     return result.found ? result.parentId : undefined;
@@ -508,36 +513,63 @@ export class ProjectStore {
   }
 
   async moveNode(nodeId: string, targetGroupId: string | undefined, targetIndex: number): Promise<void> {
-    return this.mutate((data) => {
-      // Validate and resolve the destination before touching the tree.
-      const node = findNodeById(data.children, nodeId);
-      if (!node) {
-        throw new Error("Dragged item not found.");
+    return this.mutate((data) => moveNodeInTree(data, nodeId, targetGroupId, targetIndex));
+  }
+
+  /**
+   * Moves a node next to another node, or into a group. Returns whether anything
+   * changed; nothing is saved when the node is already there.
+   */
+  async placeNode(nodeId: string, placement: NodePlacement): Promise<boolean> {
+    return this.enqueue(async () => {
+      const data = structuredClone(await this.storage.read());
+      const destination = resolvePlacement(data.children, nodeId, placement);
+      if (!destination) {
+        this.cachedData = data;
+        return false;
       }
 
-      if (node.kind === "group" && targetGroupId && containsGroup(node, targetGroupId)) {
-        throw new Error("Cannot move a group into itself or one of its children.");
-      }
-
-      // Splicing mutates these arrays in place, so the reference stays valid
-      // across the extraction below.
-      const targetArray = targetGroupId
-        ? findGroup(data.children, targetGroupId)?.children
-        : data.children;
-
-      if (!targetArray) {
-        throw new Error("Drop target group not found.");
-      }
-
-      const extracted = extractNode(data.children, nodeId);
-      if (!extracted) {
-        throw new Error("Dragged item not found.");
-      }
-
-      const clampedIndex = Math.max(0, Math.min(targetIndex, targetArray.length));
-      targetArray.splice(clampedIndex, 0, extracted.node);
+      moveNodeInTree(data, nodeId, destination.parentGroupId, destination.targetIndex);
+      await this.persist(data);
+      return true;
     });
   }
+}
+
+/** `targetIndex` addresses the target container once the node has been taken out. */
+function moveNodeInTree(
+  data: RootData,
+  nodeId: string,
+  targetGroupId: string | undefined,
+  targetIndex: number
+): void {
+  // Validate and resolve the destination before touching the tree.
+  const node = findNodeById(data.children, nodeId);
+  if (!node) {
+    throw new Error("Dragged item not found.");
+  }
+
+  if (node.kind === "group" && targetGroupId && containsGroup(node, targetGroupId)) {
+    throw new Error("Cannot move a group into itself or one of its children.");
+  }
+
+  // Splicing mutates these arrays in place, so the reference stays valid
+  // across the extraction below.
+  const targetArray = targetGroupId
+    ? findGroup(data.children, targetGroupId)?.children
+    : data.children;
+
+  if (!targetArray) {
+    throw new Error("Drop target group not found.");
+  }
+
+  const extracted = extractNode(data.children, nodeId);
+  if (!extracted) {
+    throw new Error("Dragged item not found.");
+  }
+
+  const clampedIndex = Math.max(0, Math.min(targetIndex, targetArray.length));
+  targetArray.splice(clampedIndex, 0, extracted.node);
 }
 
 /** Blank names are refused on import, so they must never be saved either. */

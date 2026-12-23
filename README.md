@@ -51,9 +51,13 @@ or Peacock workspace color:
 - Right-click folders or projects to add folders, add projects, rename, personalize, move, relink, or remove items
 - Use **Move Up** and **Move Down** to reorder folders and projects within their current level
 - Use **Move to Folder...** or drag and drop to move projects and folders between virtual folders
-- Use drag and drop to reorder items and nest groups
+- Use drag and drop to reorder items and nest groups:
+  - Dropping onto a project, or one of its scripts, places the dragged item next to it: **after** it when dragging down within the same list, **before** it otherwise
+  - Dropping onto a folder places the dragged item **inside** it, at the end
+  - The `Before "..."`, `After "..."` and `End of list` rows shown while editing are drop targets for the positions next to a folder and at the end of the top level
 - Sort mode button in the view title cycles: none -> ascending -> descending
 - Sorting applies to groups and items within each group
+- Sorting is a view over your saved order, so reordering folders and projects (drag and drop, Move Up/Down) is unavailable until you clear it; scripts are never sorted and can still be moved
 - Filtering disables edit mode until the filter is cleared
 
 ### Open a project

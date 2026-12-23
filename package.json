@@ -140,13 +140,13 @@
         "command": "shelfy.moveItemUp",
         "title": "Move Up",
         "icon": "$(arrow-up)",
-        "enablement": "viewItem =~ /(^|:)canMoveUp(:|$)/ && shelfy.editMode"
+        "enablement": "viewItem =~ /(^|:)canMoveUp(:|$)/ && (shelfy.canReorder || (shelfy.editMode && viewItem =~ /^script(?:$|:)/))"
       },
       {
         "command": "shelfy.moveItemDown",
         "title": "Move Down",
         "icon": "$(arrow-down)",
-        "enablement": "viewItem =~ /(^|:)canMoveDown(:|$)/ && shelfy.editMode"
+        "enablement": "viewItem =~ /(^|:)canMoveDown(:|$)/ && (shelfy.canReorder || (shelfy.editMode && viewItem =~ /^script(?:$|:)/))"
       },
       {
         "command": "shelfy.openProject",
@@ -516,12 +516,12 @@
         },
         {
           "command": "shelfy.moveItemUp",
-          "when": "view == shelfyView && (viewItem =~ /^group(?:$|:)/ || viewItem =~ /^project(?:$|:)/ || viewItem =~ /^script(?:$|:)/) && shelfy.editMode",
+          "when": "view == shelfyView && (((viewItem =~ /^group(?:$|:)/ || viewItem =~ /^project(?:$|:)/) && shelfy.canReorder) || (viewItem =~ /^script(?:$|:)/ && shelfy.editMode))",
           "group": "2_modification@2"
         },
         {
           "command": "shelfy.moveItemDown",
-          "when": "view == shelfyView && (viewItem =~ /^group(?:$|:)/ || viewItem =~ /^project(?:$|:)/ || viewItem =~ /^script(?:$|:)/) && shelfy.editMode",
+          "when": "view == shelfyView && (((viewItem =~ /^group(?:$|:)/ || viewItem =~ /^project(?:$|:)/) && shelfy.canReorder) || (viewItem =~ /^script(?:$|:)/ && shelfy.editMode))",
           "group": "2_modification@3"
         },
         {

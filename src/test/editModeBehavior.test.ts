@@ -11,12 +11,16 @@ import { addProjectScriptsToProject, updateProjectScriptInProject } from "../pro
 import { getRebaseCandidates, ProjectStore, requireRebaseCandidates } from "../store";
 import { filterTreeNodes, normalizeTreeFilterText } from "../treeFilter";
 import {
+  canReorderShelfyTree,
   getAdjacentMoveTargets,
   getAdjacentScriptMoveTargets,
+  getDropZones,
   getMoveDestinations,
   getShelfyTreeMimeTypes,
   getProjectRowCommandDefinition,
   isShelfyTreeEditable,
+  NodePlacement,
+  resolvePlacement,
   SHELFY_TREE_MIME
 } from "../treeBehavior";
 
@@ -302,7 +306,7 @@ test("adjacent script move targets stay within the current command level", () =>
   });
 });
 
-test("manifest contributes move up and move down actions in edit mode", () => {
+test("manifest contributes move up and move down actions while reordering is possible", () => {
   const manifest = readManifest();
   const commands = manifest.contributes.commands;
   const menuItems = manifest.contributes.menus["view/item/context"];
@@ -319,9 +323,29 @@ test("manifest contributes move up and move down actions in edit mode", () => {
   assert.match(moveDownCommand.enablement ?? "", /canMoveDown/);
   assert.doesNotMatch(moveUpMenuItem.when ?? "", /canMoveUp/);
   assert.doesNotMatch(moveDownMenuItem.when ?? "", /canMoveDown/);
-  assert.match(moveUpMenuItem.when ?? "", /shelfy\.editMode/);
-  assert.match(moveDownMenuItem.when ?? "", /shelfy\.editMode/);
-  assert.ok(menuItems.some((item) => item.command === "shelfy.moveItemToFolder"));
+  // Reordering is gated on `canReorder`, which is stricter than edit mode: a
+  // sorted view renders a different order than the one being written.
+  assert.match(moveUpMenuItem.when ?? "", /shelfy\.canReorder/);
+  assert.match(moveDownMenuItem.when ?? "", /shelfy\.canReorder/);
+  // Scripts are never sorted, so for them edit mode is enough.
+  const scriptsInEditMode = /viewItem =~ \/\^script\(\?:\$\|:\)\/ && shelfy\.editMode/;
+  const scriptMoveItems = menuItems.filter(
+    (item) => item.command === "shelfy.moveItemUp" || item.command === "shelfy.moveItemDown"
+  );
+  assert.equal(scriptMoveItems.length, 4);
+  for (const item of scriptMoveItems) {
+    assert.match(item.when ?? "", scriptsInEditMode);
+  }
+  assert.match(moveUpCommand.enablement ?? "", /shelfy\.canReorder/);
+  assert.match(moveDownCommand.enablement ?? "", /shelfy\.canReorder/);
+
+  // Moving into a folder appends to that folder, so it stays available in a
+  // sorted view.
+  const moveToFolderMenuItem = menuItems.find(
+    (item) => item.command === "shelfy.moveItemToFolder"
+  );
+  assert.ok(moveToFolderMenuItem, "Expected menu contribution for shelfy.moveItemToFolder");
+  assert.match(moveToFolderMenuItem.when ?? "", /shelfy\.editMode/);
 });
 
 test("manifest contributes personalization actions for projects and folders in edit mode", () => {
@@ -1294,4 +1318,158 @@ test("an exported configuration can always be imported again", async () => {
   await store.importData(store.exportData());
 
   assert.equal(store.read().children.length, 2);
+});
+
+test("reordering is only possible in an unsorted, unfiltered edit mode", () => {
+  assert.equal(canReorderShelfyTree(true, false, "none"), true);
+  assert.equal(canReorderShelfyTree(true, false, "asc"), false);
+  assert.equal(canReorderShelfyTree(true, false, "desc"), false);
+  assert.equal(canReorderShelfyTree(true, true, "none"), false);
+  assert.equal(canReorderShelfyTree(false, false, "none"), false);
+});
+
+test("drag and drop mime types follow reorderability, not edit mode alone", () => {
+  assert.deepEqual(getShelfyTreeMimeTypes(canReorderShelfyTree(true, false, "asc")), []);
+  assert.deepEqual(getShelfyTreeMimeTypes(canReorderShelfyTree(true, false, "none")), [
+    SHELFY_TREE_MIME
+  ]);
+});
+
+function projectNode(id: string): NodeData {
+  return { kind: "project", id, name: id, projectPath: absoluteProjectPath("projects", id) };
+}
+
+function groupNode(id: string, ...children: NodeData[]): NodeData {
+  return { kind: "group", id, name: id, children };
+}
+
+test("drop zones appear only where dropping on a row cannot reach", () => {
+  const labels = (nodes: NodeData[], isTopLevel: boolean) =>
+    getDropZones(nodes, isTopLevel).map((zone) => [zone.rowIndex, zone.label]);
+  const nodes = [projectNode("a"), groupNode("f"), projectNode("b"), projectNode("c")];
+
+  assert.deepEqual(labels([], true), []);
+  assert.deepEqual(labels(nodes, true), [
+    [1, 'Before "f"'],
+    [2, 'After "f"'],
+    [4, "End of list"]
+  ]);
+  // Dropping on a folder already means "at its end", so folders need no end zone.
+  assert.deepEqual(labels(nodes, false), [
+    [1, 'Before "f"'],
+    [2, 'After "f"']
+  ]);
+  assert.deepEqual(labels([projectNode("a"), projectNode("b")], false), []);
+});
+
+test("dropping on a neighbouring project swaps the two in either direction", async () => {
+  const dropBeside = async (nodeId: string, anchorId: string): Promise<string[]> => {
+    const store = createStoreWithChildren(["a", "b", "c"].map(projectNode));
+    await store.initialize();
+    await store.placeNode(nodeId, { position: "beside", anchorId });
+    return store.read().children.map((node) => node.id);
+  };
+
+  assert.deepEqual(await dropBeside("a", "b"), ["b", "a", "c"]);
+  assert.deepEqual(await dropBeside("b", "a"), ["b", "a", "c"]);
+  assert.deepEqual(await dropBeside("a", "c"), ["b", "c", "a"]);
+  assert.deepEqual(await dropBeside("c", "a"), ["c", "a", "b"]);
+});
+
+test("drag and drop can reach every position from every starting point", () => {
+  const siblings = [projectNode("a"), groupNode("f"), projectNode("b"), projectNode("c"), groupNode("g"), groupNode("h")];
+
+  for (const isTopLevel of [true, false]) {
+    for (const source of [...siblings.map((node) => node.id), "outside"]) {
+      const list = structuredClone(siblings);
+      const nodes: NodeData[] = isTopLevel
+        ? [...list, groupNode("parking", projectNode("outside"))]
+        : [groupNode("container", ...list), projectNode("outside")];
+      const container = isTopLevel ? undefined : "container";
+      const siblingCount = isTopLevel ? nodes.length : list.length;
+
+      // Everything a user can drop on in this container.
+      const placements: NodePlacement[] = [
+        ...getDropZones(isTopLevel ? nodes : list, isTopLevel).map((zone) => zone.placement),
+        ...list
+          .filter((node) => node.kind === "project")
+          .map((node): NodePlacement => ({ position: "beside", anchorId: node.id })),
+        { position: "inside", groupId: container }
+      ];
+
+      const reached = new Set<number>();
+      const sourceIndex = list.findIndex((node) => node.id === source);
+      if (sourceIndex >= 0) {
+        reached.add(sourceIndex);
+      }
+      for (const placement of placements) {
+        const destination = resolvePlacement(nodes, source, placement);
+        if (destination) {
+          assert.equal(destination.parentGroupId, container);
+          reached.add(destination.targetIndex);
+        }
+      }
+
+      const positions = sourceIndex >= 0 ? siblingCount : siblingCount + 1;
+      assert.deepEqual(
+        [...reached].sort((left, right) => left - right),
+        Array.from({ length: positions }, (_, index) => index),
+        `Moving "${source}" (top level: ${isTopLevel})`
+      );
+    }
+  }
+});
+
+test("a drop that changes nothing is neither an error nor saved", async () => {
+  const context = createStoreContext({
+    [STORAGE_KEY]: { version: 2, children: [groupNode("f", projectNode("x")), projectNode("a")] }
+  });
+  const store = new ProjectStore(context);
+  await store.initialize();
+  context.globalState.update = async () => {
+    throw new Error("unexpected save");
+  };
+
+  assert.equal(await store.placeNode("f", { position: "inside", groupId: "f" }), false);
+  assert.equal(await store.placeNode("f", { position: "before", anchorId: "f" }), false);
+  assert.equal(await store.placeNode("f", { position: "before", anchorId: "a" }), false);
+  assert.equal(await store.placeNode("a", { position: "beside", anchorId: "a" }), false);
+  assert.equal(await store.placeNode("x", { position: "inside", groupId: "f" }), false);
+
+  await assert.rejects(
+    () => store.placeNode("f", { position: "beside", anchorId: "x" }),
+    /into itself or one of its children/
+  );
+  await assert.rejects(() => store.placeNode("a", { position: "beside", anchorId: "gone" }), /not found/);
+});
+
+test("a drop lands next to its target even if another window changed the list", async () => {
+  const context = createStoreContext({
+    [STORAGE_KEY]: { version: 2, children: ["a", "b", "c"].map(projectNode) }
+  });
+  const store = new ProjectStore(context);
+  const otherWindow = new ProjectStore(context);
+  await store.initialize();
+  await otherWindow.initialize();
+
+  const added = await otherWindow.addGroup("New");
+  await otherWindow.placeNode(added.id, { position: "before", anchorId: "a" });
+
+  await store.placeNode("c", { position: "beside", anchorId: "b" });
+  assert.deepEqual(store.read().children.map((node) => node.name), ["New", "a", "c", "b"]);
+});
+
+test("dropping onto a folder still places the item inside it", async () => {
+  const store = createStoreWithChildren(createTree());
+  await store.initialize();
+
+  // "Backend" is an empty folder; dropping onto the row means "inside".
+  await store.placeNode("root-tool", { position: "inside", groupId: "backend" });
+
+  const backend = store.read().children.find((node) => node.id === "backend");
+  if (!backend || backend.kind !== "group") {
+    throw new Error("Expected backend group.");
+  }
+
+  assert.deepEqual(backend.children.map((node) => node.id), ["root-tool"]);
 });

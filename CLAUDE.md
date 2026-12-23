@@ -76,13 +76,18 @@ When switching modes, existing data is copied only if the new storage location i
 1. **Edit Mode** — Tree is only editable when `editMode=true` AND there is no active filter. This prevents accidental edits while filtered.
 2. **Tree Refresh** — Whenever data changes (add/rename/remove), call `provider.refresh()` to trigger a full tree re-render.
 3. **Drag & Drop** — Controlled via `TreeDragAndDropController`. Projects/groups can be reordered within their parent, or moved to different groups.
-4. **Sorting** — Cycles through none → ascending → descending. Applies within each group's children independently.
-5. **Context Values** — Used in package.json menus to show/hide commands based on node type (`group`, `project`, `script`) and state (editMode, hasFilter, hasPersonalization).
+   - VS Code's API reports only *which* row a drop landed on — never where inside it. Dropping on a project (or one of its scripts) means "beside it" — after it when dragging down within the same container, before it otherwise — and dropping on a folder means "inside it, at the end". The positions this cannot express (next to a folder, end of the top level) are reached through `DropZoneItem` rows (see `getDropZones` in [treeBehavior.ts](src/treeBehavior.ts)), rendered while reordering is possible.
+   - Drops are expressed as a `NodePlacement` relative to another node, never as an index, and resolved by `resolvePlacement` inside `store.placeNode` against freshly read storage: another window may have changed the list since it was displayed.
+   - After a drop the moved item is revealed and selected (`onDidDropNode`), which relies on `ShelfyProvider.getParent`.
+4. **Reordering vs Sorting** — Manual ordering requires `canReorderShelfyTree(editMode, hasFilter, sortMode)`: edit mode, no filter, **and** `sortMode === "none"`. A sorted view renders a projection of the stored order, so drop indices computed against it would not match what the user sees. While sorted, drag/drop and Move Up/Down for folders and projects (not scripts, which are never sorted) are withdrawn (empty drag MIME types plus the `shelfy.canReorder` context) and the view shows a message saying why. `Move to Folder` stays available because it appends into the target folder rather than addressing a displayed position.
+5. **Sorting** — Cycles through none → ascending → descending. Applies within each group's children independently.
+6. **Context Values** — Used in package.json menus to show/hide commands based on node type (`group`, `project`, `script`, `dropZone`) and state (editMode, canReorder, hasFilter, hasPersonalization).
 
 ## Extension Context Flags
 
 The extension uses VS Code context flags for command visibility:
 - `shelfy.editMode` — true when editing is enabled
+- `shelfy.canReorder` — true when manual ordering is possible (edit mode, no filter, no sort)
 - `shelfy.sortMode` — current sort mode ("none" | "asc" | "desc")
 - `shelfy.clickAction` — project row click behavior
 - `shelfy.hasFilter` — true if filter is active

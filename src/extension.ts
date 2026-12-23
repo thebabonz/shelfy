@@ -29,8 +29,9 @@ import {
   rebasePath,
   requireRebaseCandidates
 } from "./store";
-import { collectProjects, ShelfyProvider, GroupItem, ProjectItem, ScriptItem, SortMode } from "./tree";
+import { collectProjects, ShelfyProvider, GroupItem, ProjectItem, ScriptItem, ShelfyTreeItem, SortMode } from "./tree";
 import {
+  canReorderShelfyTree,
   getAdjacentMoveTargets,
   getAdjacentScriptMoveTargets,
   getShelfyTreeMimeTypes,
@@ -63,13 +64,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   await vscode.commands.executeCommand("setContext", "shelfy.initialized", true);
 
   await vscode.commands.executeCommand("setContext", "shelfy.editMode", false);
+  await vscode.commands.executeCommand("setContext", "shelfy.canReorder", false);
   await vscode.commands.executeCommand("setContext", "shelfy.sortMode", provider.getSortMode());
   await setEffectiveClickActionContext();
   await setFilterContext(provider);
 
   let editMode = false;
   let treeEditable = false;
-  let treeView: vscode.TreeView<GroupItem | ProjectItem | ScriptItem> | undefined;
+  let treeReorderable = false;
+  let treeView: vscode.TreeView<ShelfyTreeItem> | undefined;
   let treeViewDisposables: vscode.Disposable[] = [];
   const currentProjectStatusBar = vscode.window.createStatusBarItem(
     vscode.StatusBarAlignment.Left,
@@ -103,11 +106,21 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   };
 
   const updateTreeViewState = (): void => {
-    if (treeView) {
-      treeView.message = provider.getFilterText()
-        ? `Filter: ${provider.getFilterText()}`
-        : undefined;
+    if (!treeView) {
+      return;
     }
+
+    const filterText = provider.getFilterText();
+    if (filterText) {
+      treeView.message = `Filter: ${filterText}`;
+      return;
+    }
+
+    // Reordering is unavailable in a sorted view, so say why rather than just
+    // hiding the drag handles and Move Up/Down actions.
+    treeView.message = editMode && provider.getSortMode() !== "none"
+      ? "Sorted view: clear sorting to reorder items."
+      : undefined;
   };
 
   const registerTreeView = (): void => {
@@ -115,12 +128,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       disposable.dispose();
     }
 
-    const treeViewOptions: vscode.TreeViewOptions<GroupItem | ProjectItem | ScriptItem> = {
+    const treeViewOptions: vscode.TreeViewOptions<ShelfyTreeItem> = {
       treeDataProvider: provider,
       showCollapseAll: false
     };
 
-    if (getShelfyTreeMimeTypes(treeEditable).length > 0) {
+    if (getShelfyTreeMimeTypes(treeReorderable).length > 0) {
       treeViewOptions.dragAndDropController = provider;
     }
 
@@ -142,16 +155,51 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     ];
   };
 
+  /** Selects a moved item where it landed, opening the folders around it. */
+  const revealNode = async (nodeId: string): Promise<void> => {
+    try {
+      const item = await provider.getNodeItem(nodeId);
+      if (item) {
+        await treeView?.reveal(item, { select: true, focus: false, expand: false });
+      }
+    } catch (error) {
+      // The move itself is already saved, so failing to show it is not an error.
+      console.error("Shelfy: failed to reveal the moved item", error);
+    }
+  };
+
   const applyTreeEditability = async (): Promise<void> => {
     const nextTreeEditable = isShelfyTreeEditable(editMode, provider.hasFilter());
-    if (nextTreeEditable === treeEditable) {
+    const nextTreeReorderable = canReorderShelfyTree(
+      editMode,
+      provider.hasFilter(),
+      provider.getSortMode()
+    );
+
+    const editableChanged = nextTreeEditable !== treeEditable;
+    const reorderableChanged = nextTreeReorderable !== treeReorderable;
+
+    if (!editableChanged && !reorderableChanged) {
       return;
     }
 
     treeEditable = nextTreeEditable;
-    await vscode.commands.executeCommand("setContext", "shelfy.editMode", treeEditable);
-    provider.setEditMode(treeEditable);
+    treeReorderable = nextTreeReorderable;
+
+    if (editableChanged) {
+      await vscode.commands.executeCommand("setContext", "shelfy.editMode", treeEditable);
+      provider.setEditMode(treeEditable);
+    }
+
+    if (reorderableChanged) {
+      await vscode.commands.executeCommand("setContext", "shelfy.canReorder", treeReorderable);
+      provider.setReorderEnabled(treeReorderable);
+    }
+
+    // The drag controller is snapshotted at registration, so the view has to be
+    // recreated whenever reorderability changes.
     registerTreeView();
+    updateTreeViewState();
   };
 
   const ensureTreeEditable = async (): Promise<boolean> => {
@@ -198,6 +246,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }
   });
   context.subscriptions.push(currentProjectStatusBar);
+  context.subscriptions.push(provider.onDidDropNode((nodeId) => void revealNode(nodeId)));
   context.subscriptions.push(provider.onDidChangeTreeData(() => updateCurrentProjectStatusBar()));
   context.subscriptions.push(
     vscode.workspace.onDidChangeWorkspaceFolders(() => updateCurrentProjectStatusBar())
@@ -465,7 +514,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     })),
 
     ...registerShelfyCommand("shelfy.moveItemToFolder", requireTreeEditable(async (item?: GroupItem | ProjectItem) => {
-      await moveItemToFolder(store, provider, item);
+      await moveItemToFolder(store, provider, revealNode, item);
     })),
 
     ...registerShelfyCommand("shelfy.moveItemUp", requireTreeEditable(async (item?: GroupItem | ProjectItem | ScriptItem) => {
@@ -635,14 +684,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
     ...registerShelfyCommand("shelfy.cycleSortFromNone", async () => {
       await cycleSortMode(provider, "asc");
+      await applyTreeEditability();
     }),
 
     ...registerShelfyCommand("shelfy.cycleSortFromAsc", async () => {
       await cycleSortMode(provider, "desc");
+      await applyTreeEditability();
     }),
 
     ...registerShelfyCommand("shelfy.cycleSortFromDesc", async () => {
       await cycleSortMode(provider, "none");
+      await applyTreeEditability();
     })
   );
 }
@@ -964,6 +1016,7 @@ async function changeProjectPath(
 async function moveItemToFolder(
   store: ProjectStore,
   provider: ShelfyProvider,
+  revealNode: (nodeId: string) => Promise<void>,
   item?: GroupItem | ProjectItem
 ): Promise<void> {
   if (!(item instanceof GroupItem) && !(item instanceof ProjectItem)) {
@@ -995,13 +1048,9 @@ async function moveItemToFolder(
   }
 
   try {
-    await store.moveNode(nodeId, picked.targetGroupId, picked.targetIndex);
-
-    if (picked.targetGroupId) {
-      await provider.markExpanded(picked.targetGroupId);
-    }
-
+    await store.placeNode(nodeId, { position: "inside", groupId: picked.targetGroupId });
     provider.refresh();
+    await revealNode(nodeId);
   } catch (error) {
     await vscode.window.showErrorMessage(asMessage(error));
   }

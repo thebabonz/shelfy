@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.ShelfyProvider = exports.ScriptItem = exports.ProjectItem = exports.GroupItem = void 0;
+exports.ShelfyProvider = exports.DropZoneItem = exports.ScriptItem = exports.ProjectItem = exports.GroupItem = void 0;
 exports.collectProjects = collectProjects;
 const vscode = __importStar(require("vscode"));
 const config_1 = require("./config");
@@ -120,22 +120,43 @@ class ScriptItem extends vscode.TreeItem {
     }
 }
 exports.ScriptItem = ScriptItem;
+/**
+ * An explicit insertion point rendered between rows while reordering is
+ * possible. VS Code never reports *where* inside a row a drop happened, so these
+ * rows make the positions reachable that dropping onto a row cannot express.
+ */
+class DropZoneItem extends vscode.TreeItem {
+    constructor(parentGroupId, placement, label) {
+        super(label, vscode.TreeItemCollapsibleState.None);
+        this.parentGroupId = parentGroupId;
+        this.placement = placement;
+        this.id = `shelfy.dropZone:${placement.position === "inside" ? "end" : `${placement.position}:${placement.anchorId}`}`;
+        this.contextValue = "dropZone";
+        this.tooltip = "Drop an item here to move it to this position.";
+        this.iconPath = new vscode.ThemeIcon("arrow-small-right");
+    }
+}
+exports.DropZoneItem = DropZoneItem;
 class ShelfyProvider {
     get dropMimeTypes() {
-        return (0, treeBehavior_1.getShelfyTreeMimeTypes)(this.editMode);
+        return (0, treeBehavior_1.getShelfyTreeMimeTypes)(this.reorderEnabled);
     }
     get dragMimeTypes() {
-        return (0, treeBehavior_1.getShelfyTreeMimeTypes)(this.editMode);
+        return (0, treeBehavior_1.getShelfyTreeMimeTypes)(this.reorderEnabled);
     }
     constructor(context, store) {
         this.context = context;
         this.store = store;
         this.emitter = new vscode.EventEmitter();
         this.onDidChangeTreeData = this.emitter.event;
+        this.dropEmitter = new vscode.EventEmitter();
+        /** Fires with the id of a node after a drop has moved it. */
+        this.onDidDropNode = this.dropEmitter.event;
         this.colorCache = new Map();
         this.watchers = new Map();
         this.expandedGroupIds = new Set();
         this.editMode = false;
+        this.reorderEnabled = false;
         this.sortMode = "none";
         const saved = this.context.workspaceState.get(EXPANDED_GROUPS_KEY, this.context.workspaceState.get(LEGACY_EXPANDED_GROUPS_KEY, []));
         for (const id of saved) {
@@ -155,6 +176,13 @@ class ShelfyProvider {
     setEditMode(enabled) {
         this.editMode = enabled;
         this.emitter.fire();
+    }
+    setReorderEnabled(enabled) {
+        this.reorderEnabled = enabled;
+        this.emitter.fire();
+    }
+    isReorderEnabled() {
+        return this.reorderEnabled;
     }
     getSortMode() {
         return this.sortMode;
@@ -187,15 +215,29 @@ class ShelfyProvider {
     }
     async getChildren(element) {
         if (!element) {
-            return this.toItems((0, treeFilter_1.filterTreeNodes)(this.store.read().children, this.filterText));
+            return this.toItems((0, treeFilter_1.filterTreeNodes)(this.store.read().children, this.filterText), undefined);
         }
         if (element instanceof GroupItem) {
-            return this.toItems(element.group.children);
+            return this.toItems(element.group.children, element.group);
         }
         if (element instanceof ProjectItem) {
             return this.toScriptItems(element.project);
         }
         return [];
+    }
+    /** Required by `TreeView.reveal`. */
+    async getParent(element) {
+        if (element instanceof ScriptItem) {
+            return this.getNodeItem(element.project.id);
+        }
+        const parentGroupId = element instanceof DropZoneItem
+            ? element.parentGroupId
+            : this.store.getParentGroupId(element instanceof GroupItem ? element.group.id : element.project.id);
+        return parentGroupId === undefined ? undefined : this.getNodeItem(parentGroupId);
+    }
+    async getNodeItem(nodeId) {
+        const node = this.store.getNode(nodeId);
+        return node && this.createNodeItem(node);
     }
     async markExpanded(groupId) {
         this.expandedGroupIds.add(groupId);
@@ -211,30 +253,42 @@ class ShelfyProvider {
     async persistExpandedState() {
         await this.context.workspaceState.update(EXPANDED_GROUPS_KEY, [...this.expandedGroupIds]);
     }
-    async toItems(nodes) {
+    async toItems(nodes, parent) {
         const items = [];
         const nodesToRender = this.sortNodes(nodes);
-        const expandForFilter = this.hasFilter();
-        const rootNodes = this.store.read().children;
-        for (const node of nodesToRender) {
-            const adjacentMoveTargets = (0, treeBehavior_1.getAdjacentMoveTargets)(rootNodes, node.id);
-            if (node.kind === "group") {
-                const iconPath = await this.resolveGroupIconPath(node);
-                const item = new GroupItem(node, iconPath, getMoveContextValue("group", adjacentMoveTargets, (0, personalization_1.hasNodePersonalization)(node.personalization)));
-                item.collapsibleState = expandForFilter || this.expandedGroupIds.has(node.id)
-                    ? vscode.TreeItemCollapsibleState.Expanded
-                    : vscode.TreeItemCollapsibleState.Collapsed;
-                items.push(item);
+        const dropZones = new Map((this.reorderEnabled ? (0, treeBehavior_1.getDropZones)(nodesToRender, parent === undefined) : []).map((zone) => [
+            zone.rowIndex,
+            zone
+        ]));
+        for (const [index, node] of nodesToRender.entries()) {
+            const dropZone = dropZones.get(index);
+            if (dropZone) {
+                items.push(createDropZoneItem(dropZone, parent));
             }
-            else {
-                const projectPathExists = await isDirectory(node.projectPath);
-                const color = await this.resolveProjectDisplayColor(node);
-                const iconPath = await this.resolveProjectIconPath(node, color, projectPathExists);
-                const showPath = (0, config_1.getShelfySetting)("showProjectPath", false);
-                items.push(new ProjectItem(node, iconPath, color, (0, personalization_1.formatPersonalizationIcon)(node.personalization?.icon), showPath, this.editMode, this.editMode || expandForFilter, getMoveContextValue("project", adjacentMoveTargets, (0, personalization_1.hasNodePersonalization)(node.personalization), projectPathExists ? [] : ["missingPath"]), projectPathExists));
-            }
+            items.push(await this.createNodeItem(node));
+        }
+        const endDropZone = dropZones.get(nodesToRender.length);
+        if (endDropZone) {
+            items.push(createDropZoneItem(endDropZone, parent));
         }
         return items;
+    }
+    async createNodeItem(node) {
+        const expandForFilter = this.hasFilter();
+        const adjacentMoveTargets = (0, treeBehavior_1.getAdjacentMoveTargets)(this.store.read().children, node.id);
+        if (node.kind === "group") {
+            const iconPath = await this.resolveGroupIconPath(node);
+            const item = new GroupItem(node, iconPath, getMoveContextValue("group", adjacentMoveTargets, (0, personalization_1.hasNodePersonalization)(node.personalization)));
+            item.collapsibleState = expandForFilter || this.expandedGroupIds.has(node.id)
+                ? vscode.TreeItemCollapsibleState.Expanded
+                : vscode.TreeItemCollapsibleState.Collapsed;
+            return item;
+        }
+        const projectPathExists = await isDirectory(node.projectPath);
+        const color = await this.resolveProjectDisplayColor(node);
+        const iconPath = await this.resolveProjectIconPath(node, color, projectPathExists);
+        const showPath = (0, config_1.getShelfySetting)("showProjectPath", false);
+        return new ProjectItem(node, iconPath, color, (0, personalization_1.formatPersonalizationIcon)(node.personalization?.icon), showPath, this.editMode, this.editMode || expandForFilter, getMoveContextValue("project", adjacentMoveTargets, (0, personalization_1.hasNodePersonalization)(node.personalization), projectPathExists ? [] : ["missingPath"]), projectPathExists);
     }
     toScriptItems(project) {
         return (project.scripts ?? []).map((script) => {
@@ -259,14 +313,14 @@ class ShelfyProvider {
         });
     }
     async handleDrag(source, dataTransfer) {
-        if (!this.editMode) {
+        if (!this.reorderEnabled) {
             return;
         }
         if (source.length !== 1) {
             return;
         }
         const item = source[0];
-        if (item instanceof ScriptItem) {
+        if (item instanceof ScriptItem || item instanceof DropZoneItem) {
             return;
         }
         const payload = item instanceof GroupItem
@@ -275,44 +329,20 @@ class ShelfyProvider {
         dataTransfer.set(treeBehavior_1.SHELFY_TREE_MIME, new vscode.DataTransferItem(JSON.stringify(payload)));
     }
     async handleDrop(target, dataTransfer) {
-        if (!this.editMode) {
+        if (!this.reorderEnabled) {
             return;
         }
         const item = dataTransfer.get(treeBehavior_1.SHELFY_TREE_MIME);
         if (!item) {
             return;
         }
-        if (target instanceof ScriptItem) {
-            return;
-        }
         const payload = parseDragPayload(await item.asString());
         if (!payload) {
             return;
         }
+        let moved;
         try {
-            if (target instanceof ProjectItem) {
-                const targetPosition = this.findNodePosition(target.project.id);
-                if (!targetPosition) {
-                    return;
-                }
-                const sourcePosition = this.findNodePosition(payload.nodeId);
-                let targetIndex = targetPosition.index;
-                // `moveNode` removes the source first, so dragging downward in the same
-                // container needs an index shift to keep drop-before-target behavior.
-                if (sourcePosition &&
-                    sourcePosition.parentGroupId === targetPosition.parentGroupId &&
-                    sourcePosition.index < targetIndex) {
-                    targetIndex -= 1;
-                }
-                await this.store.moveNode(payload.nodeId, targetPosition.parentGroupId, targetIndex);
-            }
-            else if (target instanceof GroupItem) {
-                await this.store.moveNode(payload.nodeId, target.group.id, target.group.children.length);
-            }
-            else {
-                const rootChildren = this.store.read().children;
-                await this.store.moveNode(payload.nodeId, undefined, rootChildren.length);
-            }
+            moved = await this.store.placeNode(payload.nodeId, getDropPlacement(target));
         }
         catch (error) {
             // A refused move leaves the tree untouched, so tell the user why instead
@@ -321,6 +351,9 @@ class ShelfyProvider {
             return;
         }
         this.refresh();
+        if (moved) {
+            this.dropEmitter.fire(payload.nodeId);
+        }
     }
     async ensureColor(projectPath) {
         if (this.colorCache.has(projectPath)) {
@@ -384,43 +417,21 @@ class ShelfyProvider {
             }
         }
     }
-    findNodePosition(nodeId) {
-        const walk = (nodes, parentGroupId) => {
-            for (let i = 0; i < nodes.length; i += 1) {
-                const node = nodes[i];
-                if (node.id === nodeId) {
-                    return { parentGroupId, index: i };
-                }
-                if (node.kind === "group") {
-                    const nested = walk(node.children, node.id);
-                    if (nested !== undefined) {
-                        return nested;
-                    }
-                }
-            }
-            return undefined;
-        };
-        return walk(this.store.read().children);
-    }
-    findParentGroupId(nodeId) {
-        const walk = (nodes, parentGroupId) => {
-            for (const node of nodes) {
-                if (node.id === nodeId) {
-                    return parentGroupId;
-                }
-                if (node.kind === "group") {
-                    const nested = walk(node.children, node.id);
-                    if (nested !== undefined) {
-                        return nested;
-                    }
-                }
-            }
-            return undefined;
-        };
-        return walk(this.store.read().children);
-    }
 }
 exports.ShelfyProvider = ShelfyProvider;
+function createDropZoneItem(zone, parent) {
+    return new DropZoneItem(parent?.id, zone.placement, zone.label);
+}
+function getDropPlacement(target) {
+    if (target instanceof DropZoneItem) {
+        return target.placement;
+    }
+    // A script row stands for the project it belongs to.
+    if (target instanceof ProjectItem || target instanceof ScriptItem) {
+        return { position: "beside", anchorId: target.project.id };
+    }
+    return { position: "inside", groupId: target?.group.id };
+}
 function parseDragPayload(raw) {
     try {
         const parsed = JSON.parse(raw);
