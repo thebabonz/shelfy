@@ -40,6 +40,7 @@ const os = __importStar(require("os"));
 const path = __importStar(require("path"));
 const vscode = __importStar(require("vscode"));
 const config_1 = require("./config");
+const groupWorkspace_1 = require("./groupWorkspace");
 const personalization_1 = require("./personalization");
 const personalizationEditor_1 = require("./personalizationEditor");
 const projectManagerImport_1 = require("./projectManagerImport");
@@ -415,7 +416,7 @@ async function activate(context) {
             return;
         }
         if (pick.newWindow) {
-            await openProject(existing[0], true);
+            await openGroupInNewWindow(context, item.group, existing);
         }
         else {
             await addProjectsToWorkspace(existing);
@@ -521,6 +522,21 @@ async function openProject(project, forceNewWindow) {
     await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(project.projectPath), {
         forceNewWindow
     });
+}
+async function openGroupInNewWindow(context, group, projects) {
+    if (projects.length === 1) {
+        await openProject(projects[0], true);
+        return;
+    }
+    try {
+        const workspaceFile = await (0, groupWorkspace_1.writeGroupWorkspaceFile)(context.globalStorageUri.fsPath, group, projects);
+        await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(workspaceFile), {
+            forceNewWindow: true
+        });
+    }
+    catch (error) {
+        await vscode.window.showErrorMessage(asMessage(error));
+    }
 }
 function getClickAction() {
     return (0, config_1.getShelfySetting)("clickAction", "openSameInstance");

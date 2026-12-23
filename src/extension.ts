@@ -1,10 +1,11 @@
 import { parse, ParseError } from "jsonc-parser";
-import * as crypto from "crypto";
 import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
 import { affectsShelfySetting, getShelfySetting, getStorageMode } from "./config";
+import { writeGroupWorkspaceFile } from "./groupWorkspace";
 import {
+  GroupNodeData,
   NewProjectScriptData,
   NodeData,
   NodePersonalization,
@@ -544,7 +545,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
 
       if (pick.newWindow) {
-        await openProject(existing[0], true);
+        await openGroupInNewWindow(context, item.group, existing);
       } else {
         await addProjectsToWorkspace(existing);
         await vscode.commands.executeCommand("workbench.view.explorer");
@@ -693,6 +694,26 @@ async function openProject(project: ProjectNodeData, forceNewWindow: boolean): P
   await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(project.projectPath), {
     forceNewWindow
   });
+}
+
+async function openGroupInNewWindow(
+  context: vscode.ExtensionContext,
+  group: GroupNodeData,
+  projects: ProjectNodeData[]
+): Promise<void> {
+  if (projects.length === 1) {
+    await openProject(projects[0], true);
+    return;
+  }
+
+  try {
+    const workspaceFile = await writeGroupWorkspaceFile(context.globalStorageUri.fsPath, group, projects);
+    await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(workspaceFile), {
+      forceNewWindow: true
+    });
+  } catch (error) {
+    await vscode.window.showErrorMessage(asMessage(error));
+  }
 }
 
 function getClickAction(): ClickAction {

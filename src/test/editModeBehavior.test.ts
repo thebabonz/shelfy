@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import test from "node:test";
+import { writeGroupWorkspaceFile } from "../groupWorkspace";
 import { fillTemplate, toScriptJson } from "../htmlTemplate";
 import { NodeData, ProjectNodeData, RootData } from "../model";
 import { convertProjectManagerData } from "../projectManagerImport";
@@ -1242,6 +1243,32 @@ test("a group that cannot be cloned is recognised before asking for a folder", (
   assert.throws(() => requireRebaseCandidates([]), /no projects/);
   assert.throws(() => requireRebaseCandidates(unrelatedProjectPaths()), /do not share a common parent folder/);
   assert.equal(requireRebaseCandidates([absoluteProjectPath("src", "one")])[0], absoluteProjectPath("src"));
+});
+
+test("opening a group in a new window covers all its projects", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "shelfy-test-"));
+  try {
+    const projects = ["one", "two"].map((name): ProjectNodeData => ({
+      kind: "project",
+      id: name,
+      name,
+      projectPath: absoluteProjectPath("src", name)
+    }));
+    const group = { kind: "group" as const, id: "group-id", name: "Web: a/b", children: projects };
+
+    const filePath = await writeGroupWorkspaceFile(directory, group, projects);
+    assert.equal(path.basename(filePath), "Web_ a_b.code-workspace");
+    const read = () => JSON.parse(fs.readFileSync(filePath, "utf8"));
+    assert.deepEqual(read().folders.map((folder: { path: string }) => folder.path), projects.map((p) => p.projectPath));
+
+    // Settings the user saved in that window survive the next time it is opened.
+    fs.writeFileSync(filePath, JSON.stringify({ ...read(), settings: { "editor.tabSize": 2 } }));
+    assert.equal(await writeGroupWorkspaceFile(directory, group, projects.slice(0, 1)), filePath);
+    assert.equal(read().folders.length, 1);
+    assert.deepEqual(read().settings, { "editor.tabSize": 2 });
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test("an exported configuration can always be imported again", async () => {

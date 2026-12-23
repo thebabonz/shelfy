@@ -41,6 +41,7 @@ const fs = __importStar(require("node:fs"));
 const os = __importStar(require("node:os"));
 const path = __importStar(require("node:path"));
 const node_test_1 = __importDefault(require("node:test"));
+const groupWorkspace_1 = require("../groupWorkspace");
 const htmlTemplate_1 = require("../htmlTemplate");
 const projectManagerImport_1 = require("../projectManagerImport");
 const projectScriptState_1 = require("../projectScriptState");
@@ -968,6 +969,30 @@ async function clonePaths(projectPaths, newBase, oldBase) {
     strict_1.default.throws(() => (0, store_1.requireRebaseCandidates)([]), /no projects/);
     strict_1.default.throws(() => (0, store_1.requireRebaseCandidates)(unrelatedProjectPaths()), /do not share a common parent folder/);
     strict_1.default.equal((0, store_1.requireRebaseCandidates)([absoluteProjectPath("src", "one")])[0], absoluteProjectPath("src"));
+});
+(0, node_test_1.default)("opening a group in a new window covers all its projects", async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "shelfy-test-"));
+    try {
+        const projects = ["one", "two"].map((name) => ({
+            kind: "project",
+            id: name,
+            name,
+            projectPath: absoluteProjectPath("src", name)
+        }));
+        const group = { kind: "group", id: "group-id", name: "Web: a/b", children: projects };
+        const filePath = await (0, groupWorkspace_1.writeGroupWorkspaceFile)(directory, group, projects);
+        strict_1.default.equal(path.basename(filePath), "Web_ a_b.code-workspace");
+        const read = () => JSON.parse(fs.readFileSync(filePath, "utf8"));
+        strict_1.default.deepEqual(read().folders.map((folder) => folder.path), projects.map((p) => p.projectPath));
+        // Settings the user saved in that window survive the next time it is opened.
+        fs.writeFileSync(filePath, JSON.stringify({ ...read(), settings: { "editor.tabSize": 2 } }));
+        strict_1.default.equal(await (0, groupWorkspace_1.writeGroupWorkspaceFile)(directory, group, projects.slice(0, 1)), filePath);
+        strict_1.default.equal(read().folders.length, 1);
+        strict_1.default.deepEqual(read().settings, { "editor.tabSize": 2 });
+    }
+    finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+    }
 });
 (0, node_test_1.default)("an exported configuration can always be imported again", async () => {
     const store = createStoreWithChildren([
