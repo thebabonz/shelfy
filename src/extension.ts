@@ -25,7 +25,8 @@ import {
   getRebaseCandidates,
   normalizeProjectPath,
   ProjectStore,
-  rebasePath
+  rebasePath,
+  requireRebaseCandidates
 } from "./store";
 import { collectProjects, ShelfyProvider, GroupItem, ProjectItem, ScriptItem, SortMode } from "./tree";
 import {
@@ -572,6 +573,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     }),
 
     ...registerShelfyCommand("shelfy.cloneGroupWithNewBase", requireTreeEditable(async (item: GroupItem) => {
+      // Refuse a group that cannot be cloned before asking for anything.
+      try {
+        requireRebaseCandidates(collectProjects(item.group.children).map((project) => project.projectPath));
+      } catch (error) {
+        await vscode.window.showErrorMessage(asMessage(error));
+        return;
+      }
+
       const picked = await vscode.window.showOpenDialog({
         canSelectFiles: false,
         canSelectFolders: true,

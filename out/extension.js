@@ -437,6 +437,14 @@ async function activate(context) {
     }), ...registerShelfyCommand("shelfy.openProjectFromRow", async (item) => {
         await openProjectFromRow(item);
     }), ...registerShelfyCommand("shelfy.cloneGroupWithNewBase", requireTreeEditable(async (item) => {
+        // Refuse a group that cannot be cloned before asking for anything.
+        try {
+            (0, store_1.requireRebaseCandidates)((0, tree_1.collectProjects)(item.group.children).map((project) => project.projectPath));
+        }
+        catch (error) {
+            await vscode.window.showErrorMessage(asMessage(error));
+            return;
+        }
         const picked = await vscode.window.showOpenDialog({
             canSelectFiles: false,
             canSelectFolders: true,

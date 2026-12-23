@@ -40,6 +40,7 @@ exports.findGroup = findGroup;
 exports.findProjectByPath = findProjectByPath;
 exports.findCommonBasePath = findCommonBasePath;
 exports.getRebaseCandidates = getRebaseCandidates;
+exports.requireRebaseCandidates = requireRebaseCandidates;
 exports.rebasePath = rebasePath;
 const crypto = __importStar(require("crypto"));
 const path = __importStar(require("path"));
@@ -422,14 +423,7 @@ class ProjectStore {
             if (!group) {
                 throw new Error("Group not found.");
             }
-            const projectPaths = collectProjectPathsFromGroup(group);
-            if (projectPaths.length === 0) {
-                throw new Error("Group has no projects to repath.");
-            }
-            const candidates = getRebaseCandidates(projectPaths);
-            if (candidates.length === 0) {
-                throw new Error("The projects in this group do not share a common parent folder, so their paths cannot be rebased.");
-            }
+            const candidates = requireRebaseCandidates(collectProjectPathsFromGroup(group));
             const replacedBase = oldBasePath === undefined
                 ? candidates[0]
                 : candidates.find((candidate) => getProjectPathKey(candidate) === getProjectPathKey(oldBasePath));
@@ -693,6 +687,17 @@ function getRebaseCandidates(paths) {
             break;
         }
         current = parent;
+    }
+    return candidates;
+}
+/** Like `getRebaseCandidates`, but explains why when there are none. */
+function requireRebaseCandidates(paths) {
+    if (paths.length === 0) {
+        throw new Error("Group has no projects to repath.");
+    }
+    const candidates = getRebaseCandidates(paths);
+    if (candidates.length === 0) {
+        throw new Error("The projects in this group do not share a common parent folder, so their paths cannot be rebased.");
     }
     return candidates;
 }

@@ -964,6 +964,11 @@ async function clonePaths(projectPaths, newBase, oldBase) {
     strict_1.default.ok(match);
     strict_1.default.deepEqual(JSON.parse(match[1]), { label });
 });
+(0, node_test_1.default)("a group that cannot be cloned is recognised before asking for a folder", () => {
+    strict_1.default.throws(() => (0, store_1.requireRebaseCandidates)([]), /no projects/);
+    strict_1.default.throws(() => (0, store_1.requireRebaseCandidates)(unrelatedProjectPaths()), /do not share a common parent folder/);
+    strict_1.default.equal((0, store_1.requireRebaseCandidates)([absoluteProjectPath("src", "one")])[0], absoluteProjectPath("src"));
+});
 (0, node_test_1.default)("an exported configuration can always be imported again", async () => {
     const store = createStoreWithChildren([
         {

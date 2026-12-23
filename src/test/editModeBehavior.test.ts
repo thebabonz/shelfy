@@ -7,7 +7,7 @@ import { fillTemplate, toScriptJson } from "../htmlTemplate";
 import { NodeData, ProjectNodeData, RootData } from "../model";
 import { convertProjectManagerData } from "../projectManagerImport";
 import { addProjectScriptsToProject, updateProjectScriptInProject } from "../projectScriptState";
-import { getRebaseCandidates, ProjectStore } from "../store";
+import { getRebaseCandidates, ProjectStore, requireRebaseCandidates } from "../store";
 import { filterTreeNodes, normalizeTreeFilterText } from "../treeFilter";
 import {
   getAdjacentMoveTargets,
@@ -1236,6 +1236,12 @@ test("the personalization editor page keeps unusual names intact", () => {
   const match = /^<script nonce='n'>(.*?)<\/script>{{UNKNOWN}}$/.exec(html);
   assert.ok(match);
   assert.deepEqual(JSON.parse(match[1]), { label });
+});
+
+test("a group that cannot be cloned is recognised before asking for a folder", () => {
+  assert.throws(() => requireRebaseCandidates([]), /no projects/);
+  assert.throws(() => requireRebaseCandidates(unrelatedProjectPaths()), /do not share a common parent folder/);
+  assert.equal(requireRebaseCandidates([absoluteProjectPath("src", "one")])[0], absoluteProjectPath("src"));
 });
 
 test("an exported configuration can always be imported again", async () => {
