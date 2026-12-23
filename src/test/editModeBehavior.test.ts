@@ -4,7 +4,7 @@ import * as path from "node:path";
 import test from "node:test";
 import { NodeData, ProjectNodeData, RootData } from "../model";
 import { addProjectScriptsToProject, updateProjectScriptInProject } from "../projectScriptState";
-import { ProjectStore } from "../store";
+import { getRebaseCandidates, ProjectStore } from "../store";
 import { filterTreeNodes, normalizeTreeFilterText } from "../treeFilter";
 import {
   getAdjacentMoveTargets,
@@ -876,13 +876,98 @@ test("cloning a group rebases its project paths onto the new base", async () => 
   await store.initialize();
 
   const newBase = absoluteProjectPath("worktree");
-  const { group, commonBase } = await store.cloneGroupWithNewBase("repos", "Repos Copy", newBase);
+  const { group, replacedBase } = await store.cloneGroupWithNewBase("repos", "Repos Copy", newBase);
 
-  assert.equal(commonBase, absoluteProjectPath("src"));
+  assert.equal(replacedBase, absoluteProjectPath("src"));
   assert.deepEqual(collectProjectPaths([group]), [
     path.join(newBase, "one"),
     path.join(newBase, "nested", "two")
   ]);
+});
+
+async function clonePaths(projectPaths: string[], newBase: string, oldBase?: string): Promise<string[]> {
+  const store = createStoreWithChildren([
+    {
+      kind: "group",
+      id: "repos",
+      name: "Repos",
+      children: projectPaths.map((projectPath, index) => ({
+        kind: "project",
+        id: `project-${index}`,
+        name: `Project ${index}`,
+        projectPath
+      }))
+    }
+  ]);
+  await store.initialize();
+
+  const { group } = await store.cloneGroupWithNewBase("repos", "Repos Copy", newBase, oldBase);
+  return collectProjectPaths([group]);
+}
+
+test(
+  "cloning a group rebases paths that differ only in casing",
+  { skip: CASE_INSENSITIVE_FILE_SYSTEM ? false : "file system is case-sensitive" },
+  async () => {
+    const newBase = absoluteProjectPath("worktree");
+
+    assert.deepEqual(
+      await clonePaths([absoluteProjectPath("Src", "one"), absoluteProjectPath("src", "Two")], newBase),
+      [path.join(newBase, "one"), path.join(newBase, "Two")]
+    );
+  }
+);
+
+test(
+  "cloning a group rebases Windows drives and network shares",
+  { skip: process.platform === "win32" ? false : "Windows paths only" },
+  async () => {
+    assert.deepEqual(await clonePaths(["C:\\src\\a", "c:\\src\\b"], "d:\\wt"), ["d:\\wt\\a", "d:\\wt\\b"]);
+    assert.deepEqual(await clonePaths(["C:\\a", "C:\\b"], "C:\\wt"), ["C:\\wt\\a", "C:\\wt\\b"]);
+    assert.deepEqual(await clonePaths(["C:\\src\\a", "C:\\src\\b"], "D:\\"), ["D:\\a", "D:\\b"]);
+    assert.deepEqual(
+      await clonePaths(["\\\\server\\share\\a", "\\\\server\\share\\b"], "C:\\wt"),
+      ["C:\\wt\\a", "C:\\wt\\b"]
+    );
+    await assert.rejects(
+      () => clonePaths(["\\\\server\\one\\a", "\\\\server\\two\\b"], "C:\\wt"),
+      /do not share a common parent folder/
+    );
+  }
+);
+
+test("cloning a group can keep the part its project paths have in common", async () => {
+  const repo = absoluteProjectPath("src", "repo");
+  const projectPaths = [path.join(repo, "packages", "a"), path.join(repo, "packages", "b")];
+  // Shares a prefix with the old base, as sibling checkouts usually do.
+  const newBase = absoluteProjectPath("src", "repo-copy");
+
+  assert.deepEqual(getRebaseCandidates(projectPaths).slice(0, 3), [
+    path.join(repo, "packages"),
+    repo,
+    absoluteProjectPath("src")
+  ]);
+
+  assert.deepEqual(await clonePaths(projectPaths, newBase, repo), [
+    path.join(newBase, "packages", "a"),
+    path.join(newBase, "packages", "b")
+  ]);
+
+  await assert.rejects(
+    () => clonePaths(projectPaths, newBase, absoluteProjectPath("elsewhere")),
+    /does not contain every project/
+  );
+});
+
+test("cloning a group with a project inside another does not depend on their order", async () => {
+  const outer = absoluteProjectPath("src", "mono");
+  const inner = path.join(outer, "app");
+  const newBase = absoluteProjectPath("worktree");
+  const newOuter = path.join(newBase, "mono");
+  const newInner = path.join(newOuter, "app");
+
+  assert.deepEqual(await clonePaths([outer, inner], newBase), [newOuter, newInner]);
+  assert.deepEqual(await clonePaths([inner, outer], newBase), [newInner, newOuter]);
 });
 
 test("cloning a group whose projects share no common base is refused", async () => {

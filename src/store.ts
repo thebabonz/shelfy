@@ -327,7 +327,16 @@ export class ProjectStore {
     await this.write(data);
   }
 
-  async cloneGroupWithNewBase(groupId: string, newName: string, newBasePath: string): Promise<{ group: GroupNodeData; commonBase: string }> {
+  /**
+   * `oldBasePath` is the folder `newBasePath` stands in for: one of
+   * `getRebaseCandidates`, defaulting to the deepest.
+   */
+  async cloneGroupWithNewBase(
+    groupId: string,
+    newName: string,
+    newBasePath: string,
+    oldBasePath?: string
+  ): Promise<{ group: GroupNodeData; replacedBase: string }> {
     const data = this.read();
     const group = findGroup(data.children, groupId);
     if (!group) {
@@ -339,15 +348,23 @@ export class ProjectStore {
       throw new Error("Group has no projects to repath.");
     }
 
-    const commonBase = findCommonBasePath(projectPaths);
-    if (!commonBase) {
+    const candidates = getRebaseCandidates(projectPaths);
+    if (candidates.length === 0) {
       throw new Error(
         "The projects in this group do not share a common parent folder, so their paths cannot be rebased."
       );
     }
 
+    const replacedBase =
+      oldBasePath === undefined
+        ? candidates[0]
+        : candidates.find((candidate) => getProjectPathKey(candidate) === getProjectPathKey(oldBasePath));
+    if (!replacedBase) {
+      throw new Error(`"${oldBasePath}" does not contain every project in this group.`);
+    }
+
     const normalizedNew = normalizeProjectPath(newBasePath);
-    const cloned = deepCloneGroupWithRebase(group, commonBase, normalizedNew, newName);
+    const cloned = deepCloneGroupWithRebase(group, replacedBase, normalizedNew, newName);
 
     assertClonedProjectPathsAreAvailable(data.children, cloned);
 
@@ -367,7 +384,7 @@ export class ProjectStore {
     }
 
     await this.write(data);
-    return { group: cloned, commonBase };
+    return { group: cloned, replacedBase };
   }
 
   async moveNode(nodeId: string, targetGroupId: string | undefined, targetIndex: number): Promise<void> {
@@ -588,43 +605,81 @@ function collectProjectPathsFromGroup(group: GroupNodeData): string[] {
   return result;
 }
 
+/**
+ * Deepest folder that contains every path. It is always a parent of all of them,
+ * never one of the paths itself, so the result does not depend on their order.
+ * Returns "" when there is no such folder.
+ */
 export function findCommonBasePath(paths: string[]): string {
   if (paths.length === 0) {
     return "";
   }
+
   const normalized = paths.map((p) => normalizeProjectPath(p));
-  const segments = normalized.map((p) => p.split(path.sep));
+  // "C:\\", "\\\\server\\share\\" or "/": drives and shares are never split or crossed.
+  const root = path.parse(normalized[0]).root;
+  if (normalized.some((p) => !matchesPathSegment(path.parse(p).root, root))) {
+    return "";
+  }
+
+  const segments = normalized.map((p) => splitPathSegments(p.slice(root.length)));
   const first = segments[0];
-  // Start at most at the parent of the first path (exclude the leaf segment)
-  let commonLength = first.length - 1;
+  let commonLength = Math.max(0, Math.min(...segments.map((segs) => segs.length)) - 1);
 
   for (const segs of segments.slice(1)) {
     let i = 0;
-    while (i < commonLength && i < segs.length && matchesPathSegment(first[i], segs[i])) {
+    while (i < commonLength && matchesPathSegment(first[i], segs[i])) {
       i++;
     }
     commonLength = i;
   }
 
-  return first.slice(0, commonLength).join(path.sep);
+  // Sharing only "/" means sharing nothing meaningful, unlike sharing a drive.
+  if (commonLength === 0 && root === path.sep) {
+    return "";
+  }
+
+  return root + first.slice(0, commonLength).join(path.sep);
+}
+
+/**
+ * Folders a new base can stand in for: the deepest common folder of the paths,
+ * then each of its parents. Replacing a parent keeps the common part below it,
+ * e.g. replacing "repo" instead of "repo/packages" preserves "packages".
+ */
+export function getRebaseCandidates(paths: string[]): string[] {
+  const candidates: string[] = [];
+  let current = findCommonBasePath(paths);
+  // As in findCommonBasePath, a bare "/" is not a meaningful base.
+  while (current && current !== path.sep) {
+    candidates.push(current);
+    const parent = path.dirname(current);
+    if (parent === current) {
+      break;
+    }
+    current = parent;
+  }
+  return candidates;
+}
+
+function splitPathSegments(value: string): string[] {
+  return value.split(path.sep).filter((segment) => segment.length > 0);
 }
 
 function matchesPathSegment(left: string, right: string): boolean {
   return isCaseInsensitiveFileSystem() ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
-function rebasePath(projectPath: string, oldBase: string, newBase: string): string {
-  const normalized = normalizeProjectPath(projectPath);
-  const normalizedOld = normalizeProjectPath(oldBase);
-
-  const prefix = normalizedOld + path.sep;
-  if (normalized.startsWith(prefix)) {
-    return normalizeProjectPath(path.join(newBase, normalized.slice(prefix.length)));
-  }
-  if (normalized === normalizedOld) {
-    return normalizeProjectPath(newBase);
-  }
-  return normalized;
+/**
+ * Moves a path from `oldBase` to `newBase`. `oldBase` must come from
+ * `getRebaseCandidates`: the path is known to be inside it, possibly with a
+ * different casing, so its leading segments are dropped by count, not compared.
+ */
+export function rebasePath(projectPath: string, oldBase: string, newBase: string): string {
+  const relativeSegments = splitPathSegments(normalizeProjectPath(projectPath)).slice(
+    splitPathSegments(oldBase).length
+  );
+  return normalizeProjectPath(path.join(newBase, ...relativeSegments));
 }
 
 function deepCloneGroupWithRebase(group: GroupNodeData, oldBase: string, newBase: string, newName: string): GroupNodeData {

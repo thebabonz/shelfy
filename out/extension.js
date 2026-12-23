@@ -422,6 +422,10 @@ async function activate(context) {
             return;
         }
         const newBasePath = picked[0].fsPath;
+        const oldBasePath = await pickBaseToReplace((0, tree_1.collectProjects)(item.group.children), newBasePath);
+        if (oldBasePath === null) {
+            return;
+        }
         const newName = await vscode.window.showInputBox({
             prompt: "Name for the cloned group",
             value: item.group.name
@@ -430,9 +434,9 @@ async function activate(context) {
             return;
         }
         try {
-            const { commonBase } = await store.cloneGroupWithNewBase(item.group.id, newName, newBasePath);
+            const { replacedBase } = await store.cloneGroupWithNewBase(item.group.id, newName, newBasePath, oldBasePath);
             provider.refresh();
-            await vscode.window.showInformationMessage(`Group cloned. Paths rebased from "${commonBase}" to "${newBasePath}".`);
+            await vscode.window.showInformationMessage(`Group cloned. Paths rebased from "${replacedBase}" to "${newBasePath}".`);
         }
         catch (error) {
             await vscode.window.showErrorMessage(asMessage(error));
@@ -1095,6 +1099,38 @@ async function findFirstExistingProject(projects) {
         }
     }
     return undefined;
+}
+/**
+ * Asks which part of the projects' paths the new base replaces, listing first the
+ * choices whose resulting folders already exist. Returns undefined when there is
+ * nothing to choose between, and null when the user cancels.
+ */
+async function pickBaseToReplace(projects, newBasePath) {
+    const candidates = (0, store_1.getRebaseCandidates)(projects.map((project) => project.projectPath));
+    if (candidates.length < 2) {
+        return candidates[0];
+    }
+    const items = await Promise.all(candidates.map(async (candidate) => {
+        const rebased = projects.map((project) => ({
+            ...project,
+            projectPath: (0, store_1.rebasePath)(project.projectPath, candidate, newBasePath)
+        }));
+        const existingCount = (await filterExistingProjects(rebased)).length;
+        return {
+            label: candidate,
+            description: `${existingCount} of ${projects.length} resulting folders exist`,
+            detail: `${projects[0].name}: ${rebased[0].projectPath}`,
+            existingCount
+        };
+    }));
+    // The sort is stable, so ties keep the deepest folder first.
+    items.sort((left, right) => right.existingCount - left.existingCount);
+    const selected = await vscode.window.showQuickPick(items, {
+        title: "Clone with New Base Path",
+        placeHolder: `Which folder does "${newBasePath}" replace?`,
+        ignoreFocusOut: true
+    });
+    return selected?.label ?? null;
 }
 async function filterExistingProjects(projects) {
     const results = [];

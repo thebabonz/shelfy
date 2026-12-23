@@ -692,12 +692,66 @@ function collectProjectPaths(nodes, collected = []) {
     ]);
     await store.initialize();
     const newBase = absoluteProjectPath("worktree");
-    const { group, commonBase } = await store.cloneGroupWithNewBase("repos", "Repos Copy", newBase);
-    strict_1.default.equal(commonBase, absoluteProjectPath("src"));
+    const { group, replacedBase } = await store.cloneGroupWithNewBase("repos", "Repos Copy", newBase);
+    strict_1.default.equal(replacedBase, absoluteProjectPath("src"));
     strict_1.default.deepEqual(collectProjectPaths([group]), [
         path.join(newBase, "one"),
         path.join(newBase, "nested", "two")
     ]);
+});
+async function clonePaths(projectPaths, newBase, oldBase) {
+    const store = createStoreWithChildren([
+        {
+            kind: "group",
+            id: "repos",
+            name: "Repos",
+            children: projectPaths.map((projectPath, index) => ({
+                kind: "project",
+                id: `project-${index}`,
+                name: `Project ${index}`,
+                projectPath
+            }))
+        }
+    ]);
+    await store.initialize();
+    const { group } = await store.cloneGroupWithNewBase("repos", "Repos Copy", newBase, oldBase);
+    return collectProjectPaths([group]);
+}
+(0, node_test_1.default)("cloning a group rebases paths that differ only in casing", { skip: CASE_INSENSITIVE_FILE_SYSTEM ? false : "file system is case-sensitive" }, async () => {
+    const newBase = absoluteProjectPath("worktree");
+    strict_1.default.deepEqual(await clonePaths([absoluteProjectPath("Src", "one"), absoluteProjectPath("src", "Two")], newBase), [path.join(newBase, "one"), path.join(newBase, "Two")]);
+});
+(0, node_test_1.default)("cloning a group rebases Windows drives and network shares", { skip: process.platform === "win32" ? false : "Windows paths only" }, async () => {
+    strict_1.default.deepEqual(await clonePaths(["C:\\src\\a", "c:\\src\\b"], "d:\\wt"), ["d:\\wt\\a", "d:\\wt\\b"]);
+    strict_1.default.deepEqual(await clonePaths(["C:\\a", "C:\\b"], "C:\\wt"), ["C:\\wt\\a", "C:\\wt\\b"]);
+    strict_1.default.deepEqual(await clonePaths(["C:\\src\\a", "C:\\src\\b"], "D:\\"), ["D:\\a", "D:\\b"]);
+    strict_1.default.deepEqual(await clonePaths(["\\\\server\\share\\a", "\\\\server\\share\\b"], "C:\\wt"), ["C:\\wt\\a", "C:\\wt\\b"]);
+    await strict_1.default.rejects(() => clonePaths(["\\\\server\\one\\a", "\\\\server\\two\\b"], "C:\\wt"), /do not share a common parent folder/);
+});
+(0, node_test_1.default)("cloning a group can keep the part its project paths have in common", async () => {
+    const repo = absoluteProjectPath("src", "repo");
+    const projectPaths = [path.join(repo, "packages", "a"), path.join(repo, "packages", "b")];
+    // Shares a prefix with the old base, as sibling checkouts usually do.
+    const newBase = absoluteProjectPath("src", "repo-copy");
+    strict_1.default.deepEqual((0, store_1.getRebaseCandidates)(projectPaths).slice(0, 3), [
+        path.join(repo, "packages"),
+        repo,
+        absoluteProjectPath("src")
+    ]);
+    strict_1.default.deepEqual(await clonePaths(projectPaths, newBase, repo), [
+        path.join(newBase, "packages", "a"),
+        path.join(newBase, "packages", "b")
+    ]);
+    await strict_1.default.rejects(() => clonePaths(projectPaths, newBase, absoluteProjectPath("elsewhere")), /does not contain every project/);
+});
+(0, node_test_1.default)("cloning a group with a project inside another does not depend on their order", async () => {
+    const outer = absoluteProjectPath("src", "mono");
+    const inner = path.join(outer, "app");
+    const newBase = absoluteProjectPath("worktree");
+    const newOuter = path.join(newBase, "mono");
+    const newInner = path.join(newOuter, "app");
+    strict_1.default.deepEqual(await clonePaths([outer, inner], newBase), [newOuter, newInner]);
+    strict_1.default.deepEqual(await clonePaths([inner, outer], newBase), [newInner, newOuter]);
 });
 (0, node_test_1.default)("cloning a group whose projects share no common base is refused", async () => {
     const [first, second] = unrelatedProjectPaths();
