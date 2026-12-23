@@ -85,6 +85,8 @@ class GlobalDataStorage implements IDataStorage {
   }
 }
 
+export type StorageMigrationResult = "unchanged" | "copied" | "usedExisting";
+
 export class ProjectStore {
   private storage: IDataStorage;
   private currentMode: StorageMode;
@@ -165,16 +167,31 @@ export class ProjectStore {
     return result;
   }
 
-  async migrateStorageIfNeeded(): Promise<void> {
-    const nextMode = getStorageMode();
-    if (nextMode === this.currentMode) {
-      return;
-    }
+  /**
+   * Switches to the configured storage. Items are copied over only when the new
+   * storage is empty: anything already there may belong to another profile, so it
+   * is used as is. The previous storage is left untouched either way.
+   */
+  async migrateStorageIfNeeded(): Promise<StorageMigrationResult> {
+    return this.enqueue(async () => {
+      const nextMode = getStorageMode();
+      if (nextMode === this.currentMode) {
+        return "unchanged";
+      }
 
-    const data = this.read();
-    this.currentMode = nextMode;
-    this.storage = this.createStorage(nextMode);
-    await this.write(data);
+      const nextStorage = this.createStorage(nextMode);
+      const existing = structuredClone(await nextStorage.read());
+      const useExisting = existing.children.length > 0;
+      const data = useExisting ? existing : structuredClone(await this.storage.read());
+      if (!useExisting) {
+        await nextStorage.write(data);
+      }
+
+      this.currentMode = nextMode;
+      this.storage = nextStorage;
+      this.cachedData = data;
+      return useExisting ? "usedExisting" : "copied";
+    });
   }
 
   getParentGroupId(nodeId: string): string | undefined {

@@ -1606,10 +1606,16 @@ async function cycleSortMode(provider: ShelfyProvider, nextMode: SortMode): Prom
 
 async function handleStorageModeChange(store: ProjectStore, provider: ShelfyProvider): Promise<void> {
   try {
-    await store.migrateStorageIfNeeded();
+    const result = await store.migrateStorageIfNeeded();
+    if (result === "unchanged") {
+      return;
+    }
+
     provider.refresh();
     await vscode.window.showInformationMessage(
-      `Shelfy storage migrated to ${getStorageMode()} mode. Reload the extension to complete the migration.`
+      result === "copied"
+        ? `Shelfy storage switched to ${getStorageMode()} mode and your items were copied there.`
+        : `Shelfy storage switched to ${getStorageMode()} mode, which already had saved items, so those are shown. Your previous items are kept in the other mode.`
     );
   } catch (error) {
     await vscode.window.showErrorMessage(`Failed to migrate storage: ${asMessage(error)}`);

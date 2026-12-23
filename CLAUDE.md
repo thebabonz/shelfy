@@ -20,7 +20,7 @@ Shelfy supports two storage modes, configurable via the `shelfy.storageMode` set
 - **`profile` (default)** — Data is stored per VS Code profile, isolated from other profiles
 - **`global`** — Data is stored globally in VS Code's global storage, shared across all profiles
 
-When switching modes, the extension automatically migrates existing data to the new storage location.
+When switching modes, existing data is copied only if the new storage location is empty. Otherwise the data already there is used, and the previous location is left untouched.
 
 ## Architecture
 

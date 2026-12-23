@@ -168,15 +168,29 @@ class ProjectStore {
         this.pending = result.catch(() => undefined);
         return result;
     }
+    /**
+     * Switches to the configured storage. Items are copied over only when the new
+     * storage is empty: anything already there may belong to another profile, so it
+     * is used as is. The previous storage is left untouched either way.
+     */
     async migrateStorageIfNeeded() {
-        const nextMode = (0, config_1.getStorageMode)();
-        if (nextMode === this.currentMode) {
-            return;
-        }
-        const data = this.read();
-        this.currentMode = nextMode;
-        this.storage = this.createStorage(nextMode);
-        await this.write(data);
+        return this.enqueue(async () => {
+            const nextMode = (0, config_1.getStorageMode)();
+            if (nextMode === this.currentMode) {
+                return "unchanged";
+            }
+            const nextStorage = this.createStorage(nextMode);
+            const existing = structuredClone(await nextStorage.read());
+            const useExisting = existing.children.length > 0;
+            const data = useExisting ? existing : structuredClone(await this.storage.read());
+            if (!useExisting) {
+                await nextStorage.write(data);
+            }
+            this.currentMode = nextMode;
+            this.storage = nextStorage;
+            this.cachedData = data;
+            return useExisting ? "usedExisting" : "copied";
+        });
     }
     getParentGroupId(nodeId) {
         const result = findParentGroupIdForNode(this.read().children, nodeId);

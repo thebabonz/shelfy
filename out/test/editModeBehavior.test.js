@@ -38,6 +38,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 const strict_1 = __importDefault(require("node:assert/strict"));
 const fs = __importStar(require("node:fs"));
+const os = __importStar(require("node:os"));
 const path = __importStar(require("node:path"));
 const node_test_1 = __importDefault(require("node:test"));
 const projectScriptState_1 = require("../projectScriptState");
@@ -136,6 +137,33 @@ function createStoreContext(initialState) {
             }
         }
     };
+}
+/** Runs `run` with a settable storage mode and a temporary global storage folder. */
+async function withStorageModes(run) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { workspace } = require("vscode");
+    const originalGetConfiguration = workspace.getConfiguration;
+    const globalDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "shelfy-test-"));
+    let mode = "profile";
+    workspace.getConfiguration = () => ({
+        get: () => mode,
+        inspect: () => ({ globalValue: mode })
+    });
+    try {
+        await run((nextMode) => {
+            mode = nextMode;
+        }, globalDirectory);
+    }
+    finally {
+        workspace.getConfiguration = originalGetConfiguration;
+        fs.rmSync(globalDirectory, { recursive: true, force: true });
+    }
+}
+function createProfileStore(globalDirectory) {
+    return new store_1.ProjectStore({
+        ...createStoreContext({}),
+        globalStorageUri: { fsPath: globalDirectory }
+    });
 }
 (0, node_test_1.default)("drag and drop mime types are disabled outside edit mode", () => {
     strict_1.default.deepEqual((0, treeBehavior_1.getShelfyTreeMimeTypes)(false), []);
@@ -832,6 +860,25 @@ async function clonePaths(projectPaths, newBase, oldBase) {
     context.globalState.update = update;
     await store.addGroup("Kept");
     strict_1.default.deepEqual(store.read().children.map((node) => node.name), ["Kept"]);
+});
+(0, node_test_1.default)("switching storage mode never overwrites items already stored there", async () => {
+    await withStorageModes(async (setMode, globalDirectory) => {
+        const names = (store) => store.read().children.map((node) => node.name);
+        const first = createProfileStore(globalDirectory);
+        const second = createProfileStore(globalDirectory);
+        await first.initialize();
+        await first.addGroup("First profile");
+        await second.initialize();
+        await second.addGroup("Second profile");
+        setMode("global");
+        strict_1.default.equal(await first.migrateStorageIfNeeded(), "copied");
+        strict_1.default.equal(await first.migrateStorageIfNeeded(), "unchanged");
+        strict_1.default.equal(await second.migrateStorageIfNeeded(), "usedExisting");
+        strict_1.default.deepEqual(names(second), ["First profile"]);
+        setMode("profile");
+        strict_1.default.equal(await second.migrateStorageIfNeeded(), "usedExisting");
+        strict_1.default.deepEqual(names(second), ["Second profile"]);
+    });
 });
 (0, node_test_1.default)("an exported configuration can always be imported again", async () => {
     const store = createStoreWithChildren([
