@@ -880,6 +880,41 @@ async function clonePaths(projectPaths, newBase, oldBase) {
         strict_1.default.deepEqual(names(second), ["Second profile"]);
     });
 });
+(0, node_test_1.default)("a damaged global data file is set aside instead of blocking startup", async () => {
+    await withStorageModes(async (setMode, globalDirectory) => {
+        setMode("global");
+        const dataFile = path.join(globalDirectory, "shelfy-data.json");
+        for (const damaged of ['{"version":2,', "{}", '{"version":2,"children":[{"kind":"group"}]}']) {
+            fs.writeFileSync(dataFile, damaged);
+            const store = createProfileStore(globalDirectory);
+            strict_1.default.match((await store.initialize()) ?? "", /damaged/);
+            strict_1.default.deepEqual(store.read().children, []);
+            const backups = fs.readdirSync(globalDirectory).filter((name) => name.includes(".damaged-"));
+            strict_1.default.equal(backups.length, 1);
+            strict_1.default.equal(fs.readFileSync(path.join(globalDirectory, backups[0]), "utf8"), damaged);
+            await store.addGroup("New");
+            const reopened = createProfileStore(globalDirectory);
+            strict_1.default.equal(await reopened.initialize(), undefined);
+            strict_1.default.equal(reopened.read().children.length, 1);
+            // Only the data file and the backup remain, no temporary files.
+            strict_1.default.equal(fs.readdirSync(globalDirectory).length, 2);
+            fs.rmSync(path.join(globalDirectory, backups[0]));
+        }
+    });
+});
+(0, node_test_1.default)("a data file damaged while running is never overwritten by a change", async () => {
+    await withStorageModes(async (setMode, globalDirectory) => {
+        setMode("global");
+        const dataFile = path.join(globalDirectory, "shelfy-data.json");
+        const store = createProfileStore(globalDirectory);
+        await store.initialize();
+        await store.addGroup("Saved");
+        fs.writeFileSync(dataFile, "{");
+        await strict_1.default.rejects(() => store.addGroup("Another"), /damaged/);
+        strict_1.default.equal(fs.readFileSync(dataFile, "utf8"), "{");
+        strict_1.default.equal(store.read().children.length, 1);
+    });
+});
 (0, node_test_1.default)("an exported configuration can always be imported again", async () => {
     const store = createStoreWithChildren([
         {

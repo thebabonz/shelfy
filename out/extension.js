@@ -57,7 +57,10 @@ function registerShelfyCommand(command, callback) {
 async function activate(context) {
     await vscode.workspace.fs.createDirectory(context.globalStorageUri);
     const store = new store_1.ProjectStore(context);
-    await store.initialize();
+    const loadProblem = await store.initialize();
+    if (loadProblem) {
+        void vscode.window.showErrorMessage(loadProblem);
+    }
     const provider = new tree_1.ShelfyProvider(context, store);
     await provider.initialize();
     await vscode.commands.executeCommand("setContext", "shelfy.initialized", true);

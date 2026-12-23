@@ -1128,6 +1128,49 @@ test("switching storage mode never overwrites items already stored there", async
   });
 });
 
+test("a damaged global data file is set aside instead of blocking startup", async () => {
+  await withStorageModes(async (setMode, globalDirectory) => {
+    setMode("global");
+    const dataFile = path.join(globalDirectory, "shelfy-data.json");
+
+    for (const damaged of ['{"version":2,', "{}", '{"version":2,"children":[{"kind":"group"}]}']) {
+      fs.writeFileSync(dataFile, damaged);
+      const store = createProfileStore(globalDirectory);
+
+      assert.match((await store.initialize()) ?? "", /damaged/);
+      assert.deepEqual(store.read().children, []);
+
+      const backups = fs.readdirSync(globalDirectory).filter((name) => name.includes(".damaged-"));
+      assert.equal(backups.length, 1);
+      assert.equal(fs.readFileSync(path.join(globalDirectory, backups[0]), "utf8"), damaged);
+
+      await store.addGroup("New");
+      const reopened = createProfileStore(globalDirectory);
+      assert.equal(await reopened.initialize(), undefined);
+      assert.equal(reopened.read().children.length, 1);
+      // Only the data file and the backup remain, no temporary files.
+      assert.equal(fs.readdirSync(globalDirectory).length, 2);
+
+      fs.rmSync(path.join(globalDirectory, backups[0]));
+    }
+  });
+});
+
+test("a data file damaged while running is never overwritten by a change", async () => {
+  await withStorageModes(async (setMode, globalDirectory) => {
+    setMode("global");
+    const dataFile = path.join(globalDirectory, "shelfy-data.json");
+    const store = createProfileStore(globalDirectory);
+    await store.initialize();
+    await store.addGroup("Saved");
+
+    fs.writeFileSync(dataFile, "{");
+    await assert.rejects(() => store.addGroup("Another"), /damaged/);
+    assert.equal(fs.readFileSync(dataFile, "utf8"), "{");
+    assert.equal(store.read().children.length, 1);
+  });
+});
+
 test("an exported configuration can always be imported again", async () => {
   const store = createStoreWithChildren([
     {

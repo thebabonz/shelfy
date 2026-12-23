@@ -72,6 +72,26 @@ class ProfileDataStorage {
         await this.context.globalState.update(LEGACY_STORAGE_KEY, undefined);
     }
 }
+class DamagedStorageError extends Error {
+    constructor(filePath) {
+        super(`The Shelfy data file is damaged: "${filePath}".`);
+    }
+}
+/** Checks only the shape the tree needs; stricter rules apply to imported files. */
+function isReadableRootData(value) {
+    const root = value;
+    return typeof root === "object" && root !== null && root.version === 2 && areReadableNodes(root.children);
+}
+function areReadableNodes(value) {
+    return (Array.isArray(value) &&
+        value.every((node) => typeof node === "object" &&
+            node !== null &&
+            typeof node.id === "string" &&
+            typeof node.name === "string" &&
+            (node.kind === "group"
+                ? areReadableNodes(node.children)
+                : node.kind === "project" && typeof node.projectPath === "string")));
+}
 class GlobalDataStorage {
     constructor(context) {
         this.context = context;
@@ -80,11 +100,10 @@ class GlobalDataStorage {
         return path.join(this.context.globalStorageUri.fsPath, GLOBAL_STORAGE_FILE);
     }
     async read() {
+        const filePath = this.getDataFilePath();
+        let content;
         try {
-            const filePath = this.getDataFilePath();
-            const content = await fs.readFile(filePath, "utf-8");
-            const data = JSON.parse(content);
-            return data;
+            content = await fs.readFile(filePath, "utf-8");
         }
         catch (error) {
             if (error instanceof Error && "code" in error && error.code === "ENOENT") {
@@ -95,11 +114,39 @@ class GlobalDataStorage {
             }
             throw error;
         }
+        let data;
+        try {
+            data = JSON.parse(content);
+        }
+        catch {
+            throw new DamagedStorageError(filePath);
+        }
+        if (!isReadableRootData(data)) {
+            throw new DamagedStorageError(filePath);
+        }
+        return data;
+    }
+    /** Moves an unreadable data file aside, returning where it went. */
+    async setAsideDamagedFile() {
+        const filePath = this.getDataFilePath();
+        const backupPath = `${filePath}.damaged-${Date.now()}`;
+        await fs.rename(filePath, backupPath);
+        return backupPath;
     }
     async write(data) {
         const filePath = this.getDataFilePath();
         const content = JSON.stringify(data, null, 2);
-        await fs.writeFile(filePath, content, "utf-8");
+        // Replace the file in one step, so a crash or another window reading at the
+        // same time never sees it half written.
+        const temporaryPath = `${filePath}.${crypto.randomUUID()}.tmp`;
+        try {
+            await fs.writeFile(temporaryPath, content, "utf-8");
+            await fs.rename(temporaryPath, filePath);
+        }
+        catch (error) {
+            await fs.rm(temporaryPath, { force: true });
+            throw error;
+        }
     }
 }
 class ProjectStore {
@@ -112,8 +159,30 @@ class ProjectStore {
     createStorage(mode) {
         return mode === "global" ? new GlobalDataStorage(this.context) : new ProfileDataStorage(this.context);
     }
+    /**
+     * Loads the saved items. Never throws, so the extension always starts: returns
+     * a message for the user when the items could not be loaded.
+     */
     async initialize() {
-        this.cachedData = await this.storage.read();
+        try {
+            this.cachedData = await this.storage.read();
+            return undefined;
+        }
+        catch (error) {
+            this.cachedData = { version: 2, children: [] };
+            const message = error instanceof Error ? error.message : "Unknown error";
+            if (error instanceof DamagedStorageError && this.storage instanceof GlobalDataStorage) {
+                try {
+                    const backupPath = await this.storage.setAsideDamagedFile();
+                    return `${message} Shelfy started with an empty list and kept the damaged file as "${backupPath}".`;
+                }
+                catch {
+                    // Fall through: with the file still in place, changes are refused
+                    // rather than saved over it.
+                }
+            }
+            return `Shelfy could not load your saved projects. ${message}`;
+        }
     }
     read() {
         if (!this.cachedData) {

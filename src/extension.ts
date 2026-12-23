@@ -52,7 +52,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   await vscode.workspace.fs.createDirectory(context.globalStorageUri);
 
   const store = new ProjectStore(context);
-  await store.initialize();
+  const loadProblem = await store.initialize();
+  if (loadProblem) {
+    void vscode.window.showErrorMessage(loadProblem);
+  }
   const provider = new ShelfyProvider(context, store);
   await provider.initialize();
   await vscode.commands.executeCommand("setContext", "shelfy.initialized", true);
