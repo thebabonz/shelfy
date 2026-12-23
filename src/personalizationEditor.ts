@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import * as fs from "fs/promises";
 import * as path from "path";
+import { fillTemplate, toScriptJson } from "./htmlTemplate";
 import type { NodePersonalization } from "./model";
 import { getFontAwesomeIcon, getFontAwesomeQuickPickIcons } from "./personalization";
 import { isColorValue } from "./projectColor";
@@ -238,17 +239,18 @@ async function getEditorHtml(
 
   const template = await loadEditorTemplate();
 
-  return template
-    .replace(/{{CSP_SOURCE}}/g, webview.cspSource)
-    .replace(/{{NONCE}}/g, nonce)
-    .replace(/{{PREVIEW_FALLBACK_COLOR}}/g, PREVIEW_FALLBACK_COLOR)
-    .replace(/{{LABEL_HTML}}/g, escapeHtml(options.label))
-    .replace(/{{PROJECT_HINT}}/g, options.kind === "project" && options.projectConfigColor
-      ? ` Clearing the override falls back to ${escapeHtml(options.projectConfigColor)} when available.`
-      : "")
-    .replace(/{{INITIAL_STATE_JSON}}/g, JSON.stringify(initialState))
-    .replace(/{{PREVIEW_ASSETS_JSON}}/g, JSON.stringify(previewAssets));
-
+  return fillTemplate(template, {
+    CSP_SOURCE: webview.cspSource,
+    NONCE: nonce,
+    PREVIEW_FALLBACK_COLOR,
+    LABEL_HTML: escapeHtml(options.label),
+    PROJECT_HINT:
+      options.kind === "project" && options.projectConfigColor
+        ? ` Clearing the override falls back to ${escapeHtml(options.projectConfigColor)} when available.`
+        : "",
+    INITIAL_STATE_JSON: toScriptJson(initialState),
+    PREVIEW_ASSETS_JSON: toScriptJson(previewAssets)
+  });
 }
 
   /*

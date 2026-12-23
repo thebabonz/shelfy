@@ -37,6 +37,7 @@ exports.showPersonalizationEditor = showPersonalizationEditor;
 const vscode = __importStar(require("vscode"));
 const fs = __importStar(require("fs/promises"));
 const path = __importStar(require("path"));
+const htmlTemplate_1 = require("./htmlTemplate");
 const personalization_1 = require("./personalization");
 const projectColor_1 = require("./projectColor");
 const PREVIEW_FALLBACK_COLOR = "#888888";
@@ -190,16 +191,17 @@ async function getEditorHtml(webview, nonce, options) {
         itemKindLabel: options.kind === "group" ? "Folder" : "Project"
     };
     const template = await loadEditorTemplate();
-    return template
-        .replace(/{{CSP_SOURCE}}/g, webview.cspSource)
-        .replace(/{{NONCE}}/g, nonce)
-        .replace(/{{PREVIEW_FALLBACK_COLOR}}/g, PREVIEW_FALLBACK_COLOR)
-        .replace(/{{LABEL_HTML}}/g, escapeHtml(options.label))
-        .replace(/{{PROJECT_HINT}}/g, options.kind === "project" && options.projectConfigColor
-        ? ` Clearing the override falls back to ${escapeHtml(options.projectConfigColor)} when available.`
-        : "")
-        .replace(/{{INITIAL_STATE_JSON}}/g, JSON.stringify(initialState))
-        .replace(/{{PREVIEW_ASSETS_JSON}}/g, JSON.stringify(previewAssets));
+    return (0, htmlTemplate_1.fillTemplate)(template, {
+        CSP_SOURCE: webview.cspSource,
+        NONCE: nonce,
+        PREVIEW_FALLBACK_COLOR,
+        LABEL_HTML: escapeHtml(options.label),
+        PROJECT_HINT: options.kind === "project" && options.projectConfigColor
+            ? ` Clearing the override falls back to ${escapeHtml(options.projectConfigColor)} when available.`
+            : "",
+        INITIAL_STATE_JSON: (0, htmlTemplate_1.toScriptJson)(initialState),
+        PREVIEW_ASSETS_JSON: (0, htmlTemplate_1.toScriptJson)(previewAssets)
+    });
 }
 /*
 const initialState = {

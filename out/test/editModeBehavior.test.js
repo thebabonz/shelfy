@@ -41,6 +41,7 @@ const fs = __importStar(require("node:fs"));
 const os = __importStar(require("node:os"));
 const path = __importStar(require("node:path"));
 const node_test_1 = __importDefault(require("node:test"));
+const htmlTemplate_1 = require("../htmlTemplate");
 const projectManagerImport_1 = require("../projectManagerImport");
 const projectScriptState_1 = require("../projectScriptState");
 const store_1 = require("../store");
@@ -952,6 +953,16 @@ async function clonePaths(projectPaths, newBase, oldBase) {
     for (const { command } of titleMenu) {
         strict_1.default.equal(hidden.has(command), false, command);
     }
+});
+(0, node_test_1.default)("the personalization editor page keeps unusual names intact", () => {
+    const label = "a $& $' {{NONCE}} </script> b";
+    const html = (0, htmlTemplate_1.fillTemplate)("<script nonce='{{NONCE}}'>{{STATE}}</script>{{UNKNOWN}}", {
+        NONCE: "n",
+        STATE: (0, htmlTemplate_1.toScriptJson)({ label })
+    });
+    const match = /^<script nonce='n'>(.*?)<\/script>{{UNKNOWN}}$/.exec(html);
+    strict_1.default.ok(match);
+    strict_1.default.deepEqual(JSON.parse(match[1]), { label });
 });
 (0, node_test_1.default)("an exported configuration can always be imported again", async () => {
     const store = createStoreWithChildren([

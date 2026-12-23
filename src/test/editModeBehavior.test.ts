@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import test from "node:test";
+import { fillTemplate, toScriptJson } from "../htmlTemplate";
 import { NodeData, ProjectNodeData, RootData } from "../model";
 import { convertProjectManagerData } from "../projectManagerImport";
 import { addProjectScriptsToProject, updateProjectScriptInProject } from "../projectScriptState";
@@ -1223,6 +1224,18 @@ test("manifest hides commands that need a tree item from the command palette", (
   for (const { command } of titleMenu) {
     assert.equal(hidden.has(command), false, command);
   }
+});
+
+test("the personalization editor page keeps unusual names intact", () => {
+  const label = "a $& $' {{NONCE}} </script> b";
+  const html = fillTemplate("<script nonce='{{NONCE}}'>{{STATE}}</script>{{UNKNOWN}}", {
+    NONCE: "n",
+    STATE: toScriptJson({ label })
+  });
+
+  const match = /^<script nonce='n'>(.*?)<\/script>{{UNKNOWN}}$/.exec(html);
+  assert.ok(match);
+  assert.deepEqual(JSON.parse(match[1]), { label });
 });
 
 test("an exported configuration can always be imported again", async () => {
