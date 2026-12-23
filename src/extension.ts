@@ -199,6 +199,23 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   );
   updateCurrentProjectStatusBar();
 
+  // Other windows share this storage, so show their changes when this one is used again.
+  context.subscriptions.push(
+    vscode.window.onDidChangeWindowState(async (state) => {
+      if (!state.focused) {
+        return;
+      }
+
+      try {
+        if (await store.reload()) {
+          provider.refresh();
+        }
+      } catch (error) {
+        console.error("Shelfy: failed to reload saved projects", error);
+      }
+    })
+  );
+
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(async (event) => {
       if (affectsShelfySetting(event, "storageMode")) {
@@ -217,7 +234,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   );
 
   context.subscriptions.push(
-    ...registerShelfyCommand("shelfy.refresh", () => provider.refresh()),
+    ...registerShelfyCommand("shelfy.refresh", async () => {
+      try {
+        await store.reload();
+      } catch (error) {
+        await vscode.window.showErrorMessage(asMessage(error));
+      }
+      provider.refresh();
+    }),
 
     ...registerShelfyCommand("shelfy.collapseAll", async () => {
       await vscode.commands.executeCommand("workbench.actions.treeView.shelfyView.collapseAll");

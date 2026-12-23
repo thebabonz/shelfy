@@ -1029,6 +1029,51 @@ test("cloning a group is refused when a rebased path is already saved", async ()
   assert.equal(store.read().children.length, 2);
 });
 
+test("changes made in two windows are both kept", async () => {
+  const context = createStoreContext({});
+  const first = new ProjectStore(context);
+  const second = new ProjectStore(context);
+  await first.initialize();
+  await second.initialize();
+
+  await first.addGroup("From first");
+  await second.addGroup("From second");
+
+  const names = (store: ProjectStore) => store.read().children.map((node) => node.name);
+  assert.deepEqual(names(second), ["From first", "From second"]);
+
+  assert.equal(await first.reload(), true);
+  assert.deepEqual(names(first), ["From first", "From second"]);
+  assert.equal(await first.reload(), false);
+});
+
+test("simultaneous changes in one window are all kept", async () => {
+  const store = createStoreWithChildren([]);
+  await store.initialize();
+
+  await Promise.all([store.addGroup("One"), store.addGroup("Two"), store.addGroup("Three")]);
+
+  assert.deepEqual(store.read().children.map((node) => node.name), ["One", "Two", "Three"]);
+});
+
+test("a change that cannot be saved is not shown as saved", async () => {
+  const context = createStoreContext({});
+  const store = new ProjectStore(context);
+  await store.initialize();
+
+  const update = context.globalState.update;
+  context.globalState.update = async () => {
+    throw new Error("disk full");
+  };
+  await assert.rejects(() => store.addGroup("Lost"), /disk full/);
+  assert.equal(store.read().children.length, 0);
+
+  // A failure must not block later changes.
+  context.globalState.update = update;
+  await store.addGroup("Kept");
+  assert.deepEqual(store.read().children.map((node) => node.name), ["Kept"]);
+});
+
 test("an exported configuration can always be imported again", async () => {
   const store = createStoreWithChildren([
     {

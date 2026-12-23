@@ -105,6 +105,7 @@ class GlobalDataStorage {
 class ProjectStore {
     constructor(context) {
         this.context = context;
+        this.pending = Promise.resolve();
         this.currentMode = (0, config_1.getStorageMode)();
         this.storage = this.createStorage(this.currentMode);
     }
@@ -129,8 +130,43 @@ class ProjectStore {
         return normalized;
     }
     async write(data) {
-        this.cachedData = data;
+        await this.enqueue(() => this.persist(data));
+    }
+    /**
+     * Picks up changes saved by other windows. Returns whether anything changed.
+     */
+    async reload() {
+        return this.enqueue(async () => {
+            const latest = structuredClone(await this.storage.read());
+            if (JSON.stringify(latest) === JSON.stringify(this.cachedData)) {
+                return false;
+            }
+            this.cachedData = latest;
+            return true;
+        });
+    }
+    /**
+     * Applies a change to a copy of the *stored* data rather than the cache: other
+     * windows write to the same storage, and saving a stale cache would discard
+     * their changes. The cache only advances once the change has been saved.
+     */
+    async mutate(change) {
+        return this.enqueue(async () => {
+            const data = structuredClone(await this.storage.read());
+            const result = change(data);
+            await this.persist(data);
+            return result;
+        });
+    }
+    async persist(data) {
         await this.storage.write(data);
+        this.cachedData = data;
+    }
+    /** Runs storage operations one at a time, so none reads halfway through another. */
+    enqueue(operation) {
+        const result = this.pending.then(operation);
+        this.pending = result.catch(() => undefined);
+        return result;
     }
     async migrateStorageIfNeeded() {
         const nextMode = (0, config_1.getStorageMode)();
@@ -147,223 +183,221 @@ class ProjectStore {
         return result.found ? result.parentId : undefined;
     }
     async addGroup(name, parentGroupId) {
-        const data = this.read();
-        const group = {
-            kind: "group",
-            id: crypto.randomUUID(),
-            name,
-            children: []
-        };
-        if (!parentGroupId) {
-            data.children.push(group);
-        }
-        else {
-            const parent = findGroup(data.children, parentGroupId);
-            if (!parent) {
-                throw new Error("Parent group not found.");
+        return this.mutate((data) => {
+            const group = {
+                kind: "group",
+                id: crypto.randomUUID(),
+                name,
+                children: []
+            };
+            if (!parentGroupId) {
+                data.children.push(group);
             }
-            parent.children.push(group);
-        }
-        await this.write(data);
-        return group;
+            else {
+                const parent = findGroup(data.children, parentGroupId);
+                if (!parent) {
+                    throw new Error("Parent group not found.");
+                }
+                parent.children.push(group);
+            }
+            return group;
+        });
     }
     async renameGroup(groupId, newName) {
-        const data = this.read();
-        const group = findGroup(data.children, groupId);
-        if (!group) {
-            throw new Error("Group not found.");
-        }
-        group.name = newName;
-        await this.write(data);
+        return this.mutate((data) => {
+            const group = findGroup(data.children, groupId);
+            if (!group) {
+                throw new Error("Group not found.");
+            }
+            group.name = newName;
+        });
     }
     async renameProject(projectId, newName) {
-        const data = this.read();
-        const project = findProjectById(data.children, projectId);
-        if (!project) {
-            throw new Error("Project not found.");
-        }
-        project.name = newName;
-        await this.write(data);
+        return this.mutate((data) => {
+            const project = findProjectById(data.children, projectId);
+            if (!project) {
+                throw new Error("Project not found.");
+            }
+            project.name = newName;
+        });
     }
     async updateProjectPath(projectId, projectPath) {
-        const data = this.read();
-        const project = findProjectById(data.children, projectId);
-        if (!project) {
-            throw new Error("Project not found.");
-        }
-        const normalized = normalizeProjectPath(projectPath);
-        const existing = findProjectByPath(data.children, normalized);
-        if (existing && existing.id !== projectId) {
-            throw new Error(`That project is already saved as "${existing.name}".`);
-        }
-        project.projectPath = normalized;
-        await this.write(data);
+        return this.mutate((data) => {
+            const project = findProjectById(data.children, projectId);
+            if (!project) {
+                throw new Error("Project not found.");
+            }
+            const normalized = normalizeProjectPath(projectPath);
+            const existing = findProjectByPath(data.children, normalized);
+            if (existing && existing.id !== projectId) {
+                throw new Error(`That project is already saved as "${existing.name}".`);
+            }
+            project.projectPath = normalized;
+        });
     }
     async setNodePersonalization(nodeId, personalization) {
-        const data = this.read();
-        const node = findNodeById(data.children, nodeId);
-        if (!node) {
-            throw new Error("Item not found.");
-        }
-        node.personalization = cloneNodePersonalization(personalization);
-        await this.write(data);
+        return this.mutate((data) => {
+            const node = findNodeById(data.children, nodeId);
+            if (!node) {
+                throw new Error("Item not found.");
+            }
+            node.personalization = cloneNodePersonalization(personalization);
+        });
     }
     async addProject(input) {
-        const data = this.read();
-        const normalized = normalizeProjectPath(input.projectPath);
-        const existing = findProjectByPath(data.children, normalized);
-        if (existing) {
-            throw new Error(`That project is already saved as "${existing.name}".`);
-        }
-        const project = {
-            kind: "project",
-            id: crypto.randomUUID(),
-            name: input.name,
-            projectPath: normalized,
-            scripts: []
-        };
-        if (!input.parentGroupId) {
-            data.children.push(project);
-        }
-        else {
-            const parent = findGroup(data.children, input.parentGroupId);
-            if (!parent) {
-                throw new Error("Parent group not found.");
+        return this.mutate((data) => {
+            const normalized = normalizeProjectPath(input.projectPath);
+            const existing = findProjectByPath(data.children, normalized);
+            if (existing) {
+                throw new Error(`That project is already saved as "${existing.name}".`);
             }
-            parent.children.push(project);
-        }
-        await this.write(data);
-        return project;
+            const project = {
+                kind: "project",
+                id: crypto.randomUUID(),
+                name: input.name,
+                projectPath: normalized,
+                scripts: []
+            };
+            if (!input.parentGroupId) {
+                data.children.push(project);
+            }
+            else {
+                const parent = findGroup(data.children, input.parentGroupId);
+                if (!parent) {
+                    throw new Error("Parent group not found.");
+                }
+                parent.children.push(project);
+            }
+            return project;
+        });
     }
     async addProjectScripts(projectId, scripts) {
-        const data = this.read();
-        const project = findProjectById(data.children, projectId);
-        if (!project) {
-            throw new Error("Project not found.");
-        }
-        const added = (0, projectScriptState_1.addProjectScriptsToProject)(project, scripts);
-        await this.write(data);
-        return added;
+        return this.mutate((data) => {
+            const project = findProjectById(data.children, projectId);
+            if (!project) {
+                throw new Error("Project not found.");
+            }
+            const added = (0, projectScriptState_1.addProjectScriptsToProject)(project, scripts);
+            return added;
+        });
     }
     async updateProjectScript(projectId, scriptId, nextScript) {
-        const data = this.read();
-        const project = findProjectById(data.children, projectId);
-        if (!project) {
-            throw new Error("Project not found.");
-        }
-        const updated = (0, projectScriptState_1.updateProjectScriptInProject)(project, scriptId, nextScript);
-        await this.write(data);
-        return updated;
+        return this.mutate((data) => {
+            const project = findProjectById(data.children, projectId);
+            if (!project) {
+                throw new Error("Project not found.");
+            }
+            const updated = (0, projectScriptState_1.updateProjectScriptInProject)(project, scriptId, nextScript);
+            return updated;
+        });
     }
     async removeProjectScript(projectId, scriptId) {
-        const data = this.read();
-        const project = findProjectById(data.children, projectId);
-        if (!project) {
-            throw new Error("Project not found.");
-        }
-        const scripts = project.scripts ?? [];
-        const index = scripts.findIndex((script) => script.id === scriptId);
-        if (index < 0) {
-            throw new Error("Script not found.");
-        }
-        scripts.splice(index, 1);
-        await this.write(data);
+        return this.mutate((data) => {
+            const project = findProjectById(data.children, projectId);
+            if (!project) {
+                throw new Error("Project not found.");
+            }
+            const scripts = project.scripts ?? [];
+            const index = scripts.findIndex((script) => script.id === scriptId);
+            if (index < 0) {
+                throw new Error("Script not found.");
+            }
+            scripts.splice(index, 1);
+        });
     }
     async moveProjectScript(projectId, scriptId, targetIndex) {
-        const data = this.read();
-        const project = findProjectById(data.children, projectId);
-        if (!project) {
-            throw new Error("Project not found.");
-        }
-        const scripts = project.scripts ?? [];
-        const index = scripts.findIndex((script) => script.id === scriptId);
-        if (index < 0) {
-            throw new Error("Script not found.");
-        }
-        const [script] = scripts.splice(index, 1);
-        const clampedIndex = Math.max(0, Math.min(targetIndex, scripts.length));
-        scripts.splice(clampedIndex, 0, script);
-        await this.write(data);
+        return this.mutate((data) => {
+            const project = findProjectById(data.children, projectId);
+            if (!project) {
+                throw new Error("Project not found.");
+            }
+            const scripts = project.scripts ?? [];
+            const index = scripts.findIndex((script) => script.id === scriptId);
+            if (index < 0) {
+                throw new Error("Script not found.");
+            }
+            const [script] = scripts.splice(index, 1);
+            const clampedIndex = Math.max(0, Math.min(targetIndex, scripts.length));
+            scripts.splice(clampedIndex, 0, script);
+        });
     }
     async removeNode(nodeId) {
-        const data = this.read();
-        const removed = removeNodeRecursive(data.children, nodeId);
-        if (!removed) {
-            throw new Error("Item not found.");
-        }
-        await this.write(data);
+        return this.mutate((data) => {
+            const removed = removeNodeRecursive(data.children, nodeId);
+            if (!removed) {
+                throw new Error("Item not found.");
+            }
+        });
     }
     /**
      * `oldBasePath` is the folder `newBasePath` stands in for: one of
      * `getRebaseCandidates`, defaulting to the deepest.
      */
     async cloneGroupWithNewBase(groupId, newName, newBasePath, oldBasePath) {
-        const data = this.read();
-        const group = findGroup(data.children, groupId);
-        if (!group) {
-            throw new Error("Group not found.");
-        }
-        const projectPaths = collectProjectPathsFromGroup(group);
-        if (projectPaths.length === 0) {
-            throw new Error("Group has no projects to repath.");
-        }
-        const candidates = getRebaseCandidates(projectPaths);
-        if (candidates.length === 0) {
-            throw new Error("The projects in this group do not share a common parent folder, so their paths cannot be rebased.");
-        }
-        const replacedBase = oldBasePath === undefined
-            ? candidates[0]
-            : candidates.find((candidate) => getProjectPathKey(candidate) === getProjectPathKey(oldBasePath));
-        if (!replacedBase) {
-            throw new Error(`"${oldBasePath}" does not contain every project in this group.`);
-        }
-        const normalizedNew = normalizeProjectPath(newBasePath);
-        const cloned = deepCloneGroupWithRebase(group, replacedBase, normalizedNew, newName);
-        assertClonedProjectPathsAreAvailable(data.children, cloned);
-        const parentResult = findParentGroupIdForNode(data.children, groupId);
-        if (!parentResult.found) {
-            throw new Error("Group not found in tree.");
-        }
-        if (parentResult.parentId === undefined) {
-            data.children.push(cloned);
-        }
-        else {
-            const parent = findGroup(data.children, parentResult.parentId);
-            if (!parent) {
-                throw new Error("Parent group not found.");
+        return this.mutate((data) => {
+            const group = findGroup(data.children, groupId);
+            if (!group) {
+                throw new Error("Group not found.");
             }
-            parent.children.push(cloned);
-        }
-        await this.write(data);
-        return { group: cloned, replacedBase };
+            const projectPaths = collectProjectPathsFromGroup(group);
+            if (projectPaths.length === 0) {
+                throw new Error("Group has no projects to repath.");
+            }
+            const candidates = getRebaseCandidates(projectPaths);
+            if (candidates.length === 0) {
+                throw new Error("The projects in this group do not share a common parent folder, so their paths cannot be rebased.");
+            }
+            const replacedBase = oldBasePath === undefined
+                ? candidates[0]
+                : candidates.find((candidate) => getProjectPathKey(candidate) === getProjectPathKey(oldBasePath));
+            if (!replacedBase) {
+                throw new Error(`"${oldBasePath}" does not contain every project in this group.`);
+            }
+            const normalizedNew = normalizeProjectPath(newBasePath);
+            const cloned = deepCloneGroupWithRebase(group, replacedBase, normalizedNew, newName);
+            assertClonedProjectPathsAreAvailable(data.children, cloned);
+            const parentResult = findParentGroupIdForNode(data.children, groupId);
+            if (!parentResult.found) {
+                throw new Error("Group not found in tree.");
+            }
+            if (parentResult.parentId === undefined) {
+                data.children.push(cloned);
+            }
+            else {
+                const parent = findGroup(data.children, parentResult.parentId);
+                if (!parent) {
+                    throw new Error("Parent group not found.");
+                }
+                parent.children.push(cloned);
+            }
+            return { group: cloned, replacedBase };
+        });
     }
     async moveNode(nodeId, targetGroupId, targetIndex) {
-        const data = this.read();
-        // Validate and resolve the destination before touching the tree: `read()`
-        // returns the live cache, so throwing after extracting the node would drop
-        // it from the tree even though the move never completed.
-        const node = findNodeById(data.children, nodeId);
-        if (!node) {
-            throw new Error("Dragged item not found.");
-        }
-        if (node.kind === "group" && targetGroupId && containsGroup(node, targetGroupId)) {
-            throw new Error("Cannot move a group into itself or one of its children.");
-        }
-        // Splicing mutates these arrays in place, so the reference stays valid
-        // across the extraction below.
-        const targetArray = targetGroupId
-            ? findGroup(data.children, targetGroupId)?.children
-            : data.children;
-        if (!targetArray) {
-            throw new Error("Drop target group not found.");
-        }
-        const extracted = extractNode(data.children, nodeId);
-        if (!extracted) {
-            throw new Error("Dragged item not found.");
-        }
-        const clampedIndex = Math.max(0, Math.min(targetIndex, targetArray.length));
-        targetArray.splice(clampedIndex, 0, extracted.node);
-        await this.write(data);
+        return this.mutate((data) => {
+            // Validate and resolve the destination before touching the tree.
+            const node = findNodeById(data.children, nodeId);
+            if (!node) {
+                throw new Error("Dragged item not found.");
+            }
+            if (node.kind === "group" && targetGroupId && containsGroup(node, targetGroupId)) {
+                throw new Error("Cannot move a group into itself or one of its children.");
+            }
+            // Splicing mutates these arrays in place, so the reference stays valid
+            // across the extraction below.
+            const targetArray = targetGroupId
+                ? findGroup(data.children, targetGroupId)?.children
+                : data.children;
+            if (!targetArray) {
+                throw new Error("Drop target group not found.");
+            }
+            const extracted = extractNode(data.children, nodeId);
+            if (!extracted) {
+                throw new Error("Dragged item not found.");
+            }
+            const clampedIndex = Math.max(0, Math.min(targetIndex, targetArray.length));
+            targetArray.splice(clampedIndex, 0, extracted.node);
+        });
     }
 }
 exports.ProjectStore = ProjectStore;

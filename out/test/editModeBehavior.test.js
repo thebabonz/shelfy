@@ -798,6 +798,41 @@ async function clonePaths(projectPaths, newBase, oldBase) {
     await strict_1.default.rejects(() => store.cloneGroupWithNewBase("repos", "Repos Copy", absoluteProjectPath("worktree")), /already saved as "Already There"/);
     strict_1.default.equal(store.read().children.length, 2);
 });
+(0, node_test_1.default)("changes made in two windows are both kept", async () => {
+    const context = createStoreContext({});
+    const first = new store_1.ProjectStore(context);
+    const second = new store_1.ProjectStore(context);
+    await first.initialize();
+    await second.initialize();
+    await first.addGroup("From first");
+    await second.addGroup("From second");
+    const names = (store) => store.read().children.map((node) => node.name);
+    strict_1.default.deepEqual(names(second), ["From first", "From second"]);
+    strict_1.default.equal(await first.reload(), true);
+    strict_1.default.deepEqual(names(first), ["From first", "From second"]);
+    strict_1.default.equal(await first.reload(), false);
+});
+(0, node_test_1.default)("simultaneous changes in one window are all kept", async () => {
+    const store = createStoreWithChildren([]);
+    await store.initialize();
+    await Promise.all([store.addGroup("One"), store.addGroup("Two"), store.addGroup("Three")]);
+    strict_1.default.deepEqual(store.read().children.map((node) => node.name), ["One", "Two", "Three"]);
+});
+(0, node_test_1.default)("a change that cannot be saved is not shown as saved", async () => {
+    const context = createStoreContext({});
+    const store = new store_1.ProjectStore(context);
+    await store.initialize();
+    const update = context.globalState.update;
+    context.globalState.update = async () => {
+        throw new Error("disk full");
+    };
+    await strict_1.default.rejects(() => store.addGroup("Lost"), /disk full/);
+    strict_1.default.equal(store.read().children.length, 0);
+    // A failure must not block later changes.
+    context.globalState.update = update;
+    await store.addGroup("Kept");
+    strict_1.default.deepEqual(store.read().children.map((node) => node.name), ["Kept"]);
+});
 (0, node_test_1.default)("an exported configuration can always be imported again", async () => {
     const store = createStoreWithChildren([
         {
