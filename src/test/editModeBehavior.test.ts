@@ -1171,6 +1171,22 @@ test("a data file damaged while running is never overwritten by a change", async
   });
 });
 
+test("blank names are refused and other names are trimmed", async () => {
+  const store = createStoreWithChildren(createTree());
+  await store.initialize();
+
+  await assert.rejects(() => store.addGroup("   "), /name is required/);
+  await assert.rejects(() => store.renameGroup("frontend", " "), /name is required/);
+  await assert.rejects(() => store.renameProject("root-tool", ""), /name is required/);
+  await assert.rejects(
+    () => store.addProject({ name: " ", projectPath: absoluteProjectPath("projects", "blank") }),
+    /name is required/
+  );
+
+  assert.equal((await store.addGroup("  Tools ")).name, "Tools");
+  await store.importData(store.exportData());
+});
+
 test("an exported configuration can always be imported again", async () => {
   const store = createStoreWithChildren([
     {

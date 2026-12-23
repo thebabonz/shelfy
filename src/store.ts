@@ -283,7 +283,7 @@ export class ProjectStore {
       const group: GroupNodeData = {
         kind: "group",
         id: crypto.randomUUID(),
-        name,
+        name: requireName(name),
         children: []
       };
 
@@ -306,7 +306,7 @@ export class ProjectStore {
       if (!group) {
         throw new Error("Group not found.");
       }
-      group.name = newName;
+      group.name = requireName(newName);
     });
   }
 
@@ -316,7 +316,7 @@ export class ProjectStore {
       if (!project) {
         throw new Error("Project not found.");
       }
-      project.name = newName;
+      project.name = requireName(newName);
     });
   }
 
@@ -367,7 +367,7 @@ export class ProjectStore {
       const project: ProjectNodeData = {
         kind: "project",
         id: crypto.randomUUID(),
-        name: input.name,
+        name: requireName(input.name),
         projectPath: normalized,
         scripts: []
       };
@@ -495,7 +495,7 @@ export class ProjectStore {
       }
 
       const normalizedNew = normalizeProjectPath(newBasePath);
-      const cloned = deepCloneGroupWithRebase(group, replacedBase, normalizedNew, newName);
+      const cloned = deepCloneGroupWithRebase(group, replacedBase, normalizedNew, requireName(newName));
 
       assertClonedProjectPathsAreAvailable(data.children, cloned);
 
@@ -548,6 +548,15 @@ export class ProjectStore {
       targetArray.splice(clampedIndex, 0, extracted.node);
     });
   }
+}
+
+/** Blank names are refused on import, so they must never be saved either. */
+function requireName(name: string): string {
+  const trimmed = name.trim();
+  if (trimmed.length === 0) {
+    throw new Error("A name is required.");
+  }
+  return trimmed;
 }
 
 export function normalizeProjectPath(input: string): string {

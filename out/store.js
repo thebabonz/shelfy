@@ -270,7 +270,7 @@ class ProjectStore {
             const group = {
                 kind: "group",
                 id: crypto.randomUUID(),
-                name,
+                name: requireName(name),
                 children: []
             };
             if (!parentGroupId) {
@@ -292,7 +292,7 @@ class ProjectStore {
             if (!group) {
                 throw new Error("Group not found.");
             }
-            group.name = newName;
+            group.name = requireName(newName);
         });
     }
     async renameProject(projectId, newName) {
@@ -301,7 +301,7 @@ class ProjectStore {
             if (!project) {
                 throw new Error("Project not found.");
             }
-            project.name = newName;
+            project.name = requireName(newName);
         });
     }
     async updateProjectPath(projectId, projectPath) {
@@ -337,7 +337,7 @@ class ProjectStore {
             const project = {
                 kind: "project",
                 id: crypto.randomUUID(),
-                name: input.name,
+                name: requireName(input.name),
                 projectPath: normalized,
                 scripts: []
             };
@@ -437,7 +437,7 @@ class ProjectStore {
                 throw new Error(`"${oldBasePath}" does not contain every project in this group.`);
             }
             const normalizedNew = normalizeProjectPath(newBasePath);
-            const cloned = deepCloneGroupWithRebase(group, replacedBase, normalizedNew, newName);
+            const cloned = deepCloneGroupWithRebase(group, replacedBase, normalizedNew, requireName(newName));
             assertClonedProjectPathsAreAvailable(data.children, cloned);
             const parentResult = findParentGroupIdForNode(data.children, groupId);
             if (!parentResult.found) {
@@ -484,6 +484,14 @@ class ProjectStore {
     }
 }
 exports.ProjectStore = ProjectStore;
+/** Blank names are refused on import, so they must never be saved either. */
+function requireName(name) {
+    const trimmed = name.trim();
+    if (trimmed.length === 0) {
+        throw new Error("A name is required.");
+    }
+    return trimmed;
+}
 function normalizeProjectPath(input) {
     return stripTrailingSeparators(path.normalize(input.trim()));
 }

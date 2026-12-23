@@ -319,7 +319,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         const projectPath = picked[0].fsPath;
         const defaultName = path.basename(projectPath);
 
-        const name = await vscode.window.showInputBox({
+        const name = await promptForRequiredInput({
           prompt: "Project display name",
           value: defaultName
         });
@@ -342,7 +342,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     ),
 
     ...registerShelfyCommand("shelfy.renameGroup", requireTreeEditable(async (item: GroupItem) => {
-      const name = await vscode.window.showInputBox({
+      const name = await promptForRequiredInput({
         prompt: "New folder name",
         value: item.group.name
       });
@@ -360,7 +360,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     })),
 
     ...registerShelfyCommand("shelfy.renameProject", requireTreeEditable(async (item: ProjectItem) => {
-      const name = await vscode.window.showInputBox({
+      const name = await promptForRequiredInput({
         prompt: "New project name",
         value: item.project.name
       });
@@ -590,7 +590,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         return;
       }
 
-      const newName = await vscode.window.showInputBox({
+      const newName = await promptForRequiredInput({
         prompt: "Name for the cloned group",
         value: item.group.name
       });
@@ -801,7 +801,7 @@ async function createGroup(
   provider: ShelfyProvider,
   parentGroupId?: string
 ): Promise<void> {
-  const name = await vscode.window.showInputBox({
+  const name = await promptForRequiredInput({
     prompt: parentGroupId ? "Subgroup name" : "Group name"
   });
 
@@ -1452,7 +1452,7 @@ async function promptForCustomScripts(): Promise<NewProjectScriptData[] | undefi
 
 type RequiredInputOptions = {
   prompt: string;
-  placeHolder: string;
+  placeHolder?: string;
   value?: string;
 };
 

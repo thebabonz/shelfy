@@ -257,7 +257,7 @@ async function activate(context) {
         }
         const projectPath = picked[0].fsPath;
         const defaultName = path.basename(projectPath);
-        const name = await vscode.window.showInputBox({
+        const name = await promptForRequiredInput({
             prompt: "Project display name",
             value: defaultName
         });
@@ -276,7 +276,7 @@ async function activate(context) {
             await vscode.window.showErrorMessage(asMessage(error));
         }
     })), ...registerShelfyCommand("shelfy.renameGroup", requireTreeEditable(async (item) => {
-        const name = await vscode.window.showInputBox({
+        const name = await promptForRequiredInput({
             prompt: "New folder name",
             value: item.group.name
         });
@@ -291,7 +291,7 @@ async function activate(context) {
             await vscode.window.showErrorMessage(asMessage(error));
         }
     })), ...registerShelfyCommand("shelfy.renameProject", requireTreeEditable(async (item) => {
-        const name = await vscode.window.showInputBox({
+        const name = await promptForRequiredInput({
             prompt: "New project name",
             value: item.project.name
         });
@@ -451,7 +451,7 @@ async function activate(context) {
         if (oldBasePath === null) {
             return;
         }
-        const newName = await vscode.window.showInputBox({
+        const newName = await promptForRequiredInput({
             prompt: "Name for the cloned group",
             value: item.group.name
         });
@@ -595,7 +595,7 @@ function getProjectLocationLabel(folderPath, projectName) {
     return folderPath ? `${folderPath} / ${projectName}` : `Root / ${projectName}`;
 }
 async function createGroup(store, provider, parentGroupId) {
-    const name = await vscode.window.showInputBox({
+    const name = await promptForRequiredInput({
         prompt: parentGroupId ? "Subgroup name" : "Group name"
     });
     if (!name) {

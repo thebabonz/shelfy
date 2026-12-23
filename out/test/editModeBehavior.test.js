@@ -915,6 +915,16 @@ async function clonePaths(projectPaths, newBase, oldBase) {
         strict_1.default.equal(store.read().children.length, 1);
     });
 });
+(0, node_test_1.default)("blank names are refused and other names are trimmed", async () => {
+    const store = createStoreWithChildren(createTree());
+    await store.initialize();
+    await strict_1.default.rejects(() => store.addGroup("   "), /name is required/);
+    await strict_1.default.rejects(() => store.renameGroup("frontend", " "), /name is required/);
+    await strict_1.default.rejects(() => store.renameProject("root-tool", ""), /name is required/);
+    await strict_1.default.rejects(() => store.addProject({ name: " ", projectPath: absoluteProjectPath("projects", "blank") }), /name is required/);
+    strict_1.default.equal((await store.addGroup("  Tools ")).name, "Tools");
+    await store.importData(store.exportData());
+});
 (0, node_test_1.default)("an exported configuration can always be imported again", async () => {
     const store = createStoreWithChildren([
         {
