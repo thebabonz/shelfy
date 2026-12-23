@@ -942,6 +942,17 @@ async function clonePaths(projectPaths, newBase, oldBase) {
     await store.importData(store.exportData());
     strict_1.default.throws(() => (0, projectManagerImport_1.convertProjectManagerData)([{ name: "No path" }]), /entry 1 has no name or path/);
 });
+(0, node_test_1.default)("manifest hides commands that need a tree item from the command palette", () => {
+    const { commandPalette, "view/item/context": itemMenu, "view/title": titleMenu } = readManifest().contributes.menus;
+    const hidden = new Set(commandPalette.filter((entry) => entry.when === "false").map((entry) => entry.command));
+    const usableWithoutItem = new Set(["shelfy.addProject"]);
+    for (const { command } of itemMenu) {
+        strict_1.default.equal(hidden.has(command), !usableWithoutItem.has(command), command);
+    }
+    for (const { command } of titleMenu) {
+        strict_1.default.equal(hidden.has(command), false, command);
+    }
+});
 (0, node_test_1.default)("an exported configuration can always be imported again", async () => {
     const store = createStoreWithChildren([
         {

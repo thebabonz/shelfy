@@ -291,6 +291,92 @@
       }
     ],
     "menus": {
+      "commandPalette": [
+        {
+          "command": "shelfy.addSubgroup",
+          "when": "false"
+        },
+        {
+          "command": "shelfy.renameGroup",
+          "when": "false"
+        },
+        {
+          "command": "shelfy.renameProject",
+          "when": "false"
+        },
+        {
+          "command": "shelfy.changeProjectPath",
+          "when": "false"
+        },
+        {
+          "command": "shelfy.editItemPersonalization",
+          "when": "false"
+        },
+        {
+          "command": "shelfy.revertItemPersonalization",
+          "when": "false"
+        },
+        {
+          "command": "shelfy.addProjectScript",
+          "when": "false"
+        },
+        {
+          "command": "shelfy.editProjectScript",
+          "when": "false"
+        },
+        {
+          "command": "shelfy.runProjectScript",
+          "when": "false"
+        },
+        {
+          "command": "shelfy.removeProjectScript",
+          "when": "false"
+        },
+        {
+          "command": "shelfy.removeItem",
+          "when": "false"
+        },
+        {
+          "command": "shelfy.moveItemToFolder",
+          "when": "false"
+        },
+        {
+          "command": "shelfy.moveItemUp",
+          "when": "false"
+        },
+        {
+          "command": "shelfy.moveItemDown",
+          "when": "false"
+        },
+        {
+          "command": "shelfy.openProject",
+          "when": "false"
+        },
+        {
+          "command": "shelfy.openProjectInNewWindow",
+          "when": "false"
+        },
+        {
+          "command": "shelfy.openInExplorer",
+          "when": "false"
+        },
+        {
+          "command": "shelfy.revealInVSCodeExplorer",
+          "when": "false"
+        },
+        {
+          "command": "shelfy.openProjectFromRow",
+          "when": "false"
+        },
+        {
+          "command": "shelfy.openGroup",
+          "when": "false"
+        },
+        {
+          "command": "shelfy.cloneGroupWithNewBase",
+          "when": "false"
+        }
+      ],
       "view/title": [
         {
           "command": "shelfy.setFilter",

@@ -32,6 +32,7 @@ function readManifest(): {
       properties: Record<string, { type?: string; deprecationMessage?: string }>;
     };
     menus: {
+      commandPalette: Array<{ command: string; when?: string }>;
       "view/title": Array<{ command: string; when?: string; group?: string; order?: number }>;
       "view/item/context": Array<{ command: string; when?: string; group?: string }>;
     };
@@ -1206,6 +1207,22 @@ test("a Project Manager import saves each project once and can be exported", asy
   await store.importData(store.exportData());
 
   assert.throws(() => convertProjectManagerData([{ name: "No path" }]), /entry 1 has no name or path/);
+});
+
+test("manifest hides commands that need a tree item from the command palette", () => {
+  const { commandPalette, "view/item/context": itemMenu, "view/title": titleMenu } =
+    readManifest().contributes.menus;
+  const hidden = new Set(
+    commandPalette.filter((entry) => entry.when === "false").map((entry) => entry.command)
+  );
+  const usableWithoutItem = new Set(["shelfy.addProject"]);
+
+  for (const { command } of itemMenu) {
+    assert.equal(hidden.has(command), !usableWithoutItem.has(command), command);
+  }
+  for (const { command } of titleMenu) {
+    assert.equal(hidden.has(command), false, command);
+  }
 });
 
 test("an exported configuration can always be imported again", async () => {
